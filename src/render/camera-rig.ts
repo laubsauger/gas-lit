@@ -1,0 +1,106 @@
+import * as THREE from 'three';
+
+function pseudoNoise(t: number, seed: number): number {
+  const x = Math.sin(t * 12.9898 + seed * 78.233) * 43758.5453;
+  return (x - Math.floor(x)) * 2 - 1;
+}
+
+/**
+ * Tilted 3/4 diorama follow camera with trauma^2 screenshake, FOV blast punch,
+ * and instant slow-mo ignition killcam focus.
+ */
+export class CameraRig {
+  readonly camera: THREE.PerspectiveCamera;
+  private readonly baseOffset = new THREE.Vector3(0, 14.8, 10.6);
+  private readonly currentTarget = new THREE.Vector3(0, 0, 0);
+  private readonly desiredTarget = new THREE.Vector3(0, 0, 0);
+  private readonly baseFov = 42;
+
+  private trauma = 0;
+  private fovPunch = 0;
+  private noiseTime = 0;
+  private killcamActive = false;
+  private killcamFocus = new THREE.Vector3();
+
+  constructor(aspect: number) {
+    this.camera = new THREE.PerspectiveCamera(this.baseFov, aspect, 0.5, 90);
+    this.camera.position.copy(this.baseOffset);
+    this.camera.lookAt(0, 0, 0);
+  }
+
+  resize(width: number, height: number): void {
+    this.camera.aspect = width / Math.max(1, height);
+    this.camera.updateProjectionMatrix();
+  }
+
+  snapTo(x: number, z: number): void {
+    this.currentTarget.set(x * 0.55, 0, z * 0.45);
+    this.desiredTarget.copy(this.currentTarget);
+    this.killcamActive = false;
+    this.updateCameraTransform(0);
+  }
+
+  addTrauma(amount: number): void {
+    this.trauma = Math.min(1.0, this.trauma + amount);
+  }
+
+  punchFov(degrees: number): void {
+    this.fovPunch = Math.min(11, this.fovPunch + degrees);
+  }
+
+  enterKillcam(x: number, z: number): void {
+    this.killcamActive = true;
+    this.killcamFocus.set(x, 0.6, z);
+  }
+
+  exitKillcam(): void {
+    this.killcamActive = false;
+  }
+
+  update(realDt: number, playerX: number, playerZ: number, aimX: number, aimZ: number): void {
+    this.noiseTime += realDt;
+    this.trauma = Math.max(0, this.trauma - 1.35 * realDt);
+
+    if (this.fovPunch > 0.001) {
+      this.fovPunch *= Math.exp(-realDt / 0.22);
+      if (this.fovPunch < 0.001) this.fovPunch = 0;
+    }
+
+    if (this.killcamActive) {
+      this.desiredTarget.copy(this.killcamFocus);
+    } else {
+      // Lead slightly toward player + aim while keeping multi-room context readable
+      const leadX = THREE.MathUtils.clamp(playerX * 0.62 + (aimX - playerX) * 0.14, -6.5, 6.5);
+      const leadZ = THREE.MathUtils.clamp(playerZ * 0.55 + (aimZ - playerZ) * 0.12, -4.5, 4.5);
+      this.desiredTarget.set(leadX, 0, leadZ);
+    }
+
+    const followRate = this.killcamActive ? 8.5 : 5.2;
+    this.currentTarget.lerp(this.desiredTarget, 1 - Math.exp(-realDt * followRate));
+
+    this.updateCameraTransform(realDt);
+  }
+
+  private updateCameraTransform(_realDt: number): void {
+    const zoomScale = this.killcamActive ? 0.68 : 1.0;
+    const shake = this.trauma * this.trauma;
+    const freq = this.noiseTime * 38;
+    const ox = 0.72 * shake * pseudoNoise(freq, 1.3);
+    const oy = 0.45 * shake * pseudoNoise(freq, 2.7);
+    const oz = 0.52 * shake * pseudoNoise(freq, 4.1);
+
+    this.camera.position.set(
+      this.currentTarget.x + this.baseOffset.x * zoomScale + ox,
+      this.baseOffset.y * zoomScale + oy,
+      this.currentTarget.z + this.baseOffset.z * zoomScale + oz,
+    );
+    this.camera.lookAt(this.currentTarget.x, 0.35, this.currentTarget.z);
+    this.camera.rotation.z += 0.08 * shake * pseudoNoise(freq, 6.2);
+
+    const targetFov = this.baseFov + this.fovPunch + (this.killcamActive ? -4 : 0);
+    if (Math.abs(this.camera.fov - targetFov) > 0.01) {
+      this.camera.fov = targetFov;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+}

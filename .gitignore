@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+dist-ssr/
+
+# Local env & logs
+.env
+.env.*
+*.log
+npm-debug.log*
+
+# Editor & OS files
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
+
+# Test & capture scratch outputs
+artifacts/captures/
+test-results/
+playwright-report/

@@ -1,0 +1,190 @@
+export type GameMode = 'solo' | 'party';
+
+export type GamePhase = 'title' | 'playing' | 'killcam' | 'dead' | 'victory';
+
+export interface Vec2 {
+  x: number;
+  z: number;
+}
+
+export interface WallRect {
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  height?: number;
+}
+
+export interface DoorDef {
+  id: string;
+  hingeX: number;
+  hingeZ: number;
+  width: number;
+  closedAngle: number;
+  openAngle: number;
+  initiallyOpen?: boolean;
+}
+
+export interface FanDef {
+  id: string;
+  x: number;
+  z: number;
+  dirX: number;
+  dirZ: number;
+  strength: number;
+  radius: number;
+  initiallyOn: boolean;
+  cycleSeconds?: number;
+  exhaust?: boolean;
+  switchX: number;
+  switchZ: number;
+}
+
+export interface DuctLinkDef {
+  id: string;
+  inX: number;
+  inZ: number;
+  outX: number;
+  outZ: number;
+  outDirX: number;
+  outDirZ: number;
+  strength: number;
+}
+
+export interface PipeLeakDef {
+  id: string;
+  x: number;
+  z: number;
+  dirX: number;
+  dirZ: number;
+  fuelRate: number;
+  jetSpeed: number;
+  valveX: number;
+  valveZ: number;
+}
+
+export interface PuddleDef {
+  id: string;
+  x: number;
+  z: number;
+  radius: number;
+  evapRate: number;
+}
+
+export interface BoilerDef {
+  id: string;
+  x: number;
+  z: number;
+  dirX: number;
+  dirZ: number;
+  intervalSec: number;
+  phaseOffsetSec?: number;
+}
+
+export interface FlourSackDef {
+  id: string;
+  x: number;
+  z: number;
+}
+
+export interface PropaneDef {
+  id: string;
+  x: number;
+  z: number;
+}
+
+export interface PropDef {
+  kind: 'crate' | 'barrel' | 'workbench' | 'shelf' | 'toolbox' | 'cone';
+  x: number;
+  z: number;
+  rotY?: number;
+}
+
+export interface FloorplanDef {
+  id: string;
+  name: string;
+  subtitle: string;
+  width: number;
+  depth: number;
+  timeLimitSec: number;
+  matchesStart: number;
+  spawn: Vec2;
+  partySpawns: Vec2[];
+  exit: { x: number; z: number; radius: number };
+  walls: WallRect[];
+  doors: DoorDef[];
+  fans: FanDef[];
+  ducts: DuctLinkDef[];
+  leaks: PipeLeakDef[];
+  puddles: PuddleDef[];
+  boilers: BoilerDef[];
+  flourSacks: FlourSackDef[];
+  propaneTanks: PropaneDef[];
+  props: PropDef[];
+}
+
+export interface FluidProbeResult {
+  fuel: number;
+  temp: number;
+  smoke: number;
+  vx: number;
+  vz: number;
+  speed: number;
+  gradX: number;
+  gradZ: number;
+  lelRatio: number;
+  inFlammableWindow: boolean;
+}
+
+export interface BlastEvent {
+  x: number;
+  z: number;
+  intensity: number;
+  culprit: string;
+  cause: string;
+}
+
+export interface HudSnapshot {
+  phase: GamePhase;
+  mode: GameMode;
+  levelIndex: number;
+  levelCount: number;
+  levelName: string;
+  levelSubtitle: string;
+  timerSec: number;
+  matchesLeft: number;
+  matchesMax: number;
+  matchBurnRatio: number;
+  flameLit: boolean;
+  flameShielded: boolean;
+  lelPercent: number;
+  windStress: number;
+  scanReadyRatio: number;
+  scanActive: boolean;
+  ghostMode: boolean;
+  survivorsAlive: number;
+  totalCrew: number;
+  deathsTotal: number;
+  muted: boolean;
+  interactionHint: string;
+  statusBanner: string;
+  deathHeadline: string;
+  deathDetail: string;
+  awardTitle: string;
+  awardLine: string;
+  victoryTimeSec: number;
+  paused: boolean;
+}
+
+export interface RendererDiagnostics {
+  backend: 'webgpu';
+  drawCalls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+  fps: number;
+  fluidCells: number;
+  activeFuelTotal: number;
+  activeFireCells: number;
+  activeGibs: number;
+}

@@ -1,0 +1,800 @@
+import * as THREE from 'three';
+import { InputController } from '../core/input';
+import { GameLoop } from '../core/loop';
+import { createSeededRng, type SeededRng } from '../core/rng';
+import type {
+  BlastEvent,
+  FloorplanDef,
+  GameMode,
+  GamePhase,
+  HudSnapshot,
+  RendererDiagnostics,
+} from '../core/types';
+import { SoundEngine } from '../audio/sound-engine';
+import { PartyCoworker } from '../entities/bot-companion';
+import { WorkerCharacter } from '../entities/character';
+import { FLOORPLANS } from '../level/floorplans';
+import { CameraRig } from '../render/camera-rig';
+import { GasVisualizer } from '../render/gas-visualizer';
+import { GoreVfxSystem } from '../render/gore-vfx';
+import { createMaterialLibrary, type MaterialLibrary } from '../render/materials';
+import { createWebGPUContext, type WebGPUContext } from '../render/renderer';
+import { WorldBuilder } from '../render/world-builder';
+import { FluidSolver } from '../sim/fluid-solver';
+import { HazardSystem } from '../sim/hazards';
+import { HudController } from '../ui/hud';
+
+const DEATH_HEADLINES = [
+  'OSHA INCIDENT #409',
+  'RAPID UNSCHEDULED CREMATION',
+  'HUMAN MATCHSTICK',
+  'VENTILATION FAILURE',
+  'NO SMOKING VIOLATION',
+] as const;
+
+const DEATH_AWARDS: readonly { title: string; line: string }[] = [
+  { title: 'MOST FLAMMABLE EMPLOYEE', line: 'Successfully converted a minor leak into an open-plan floor.' },
+  { title: 'HUMAN FUSE', line: 'Demonstrated zero hesitation around 100% LEL gasoline fumes.' },
+  { title: 'DOOR SLAMMER SUPREME', line: 'Aerodynamically escorted explosive vapor straight to your eyebrows.' },
+  { title: 'PREMIUM FLOOR PAINT', line: 'Left an unforgettable glossy crimson impression on the concrete.' },
+  { title: 'VENTILATION VISIONARY', line: 'Who needs exhaust fans when blast waves clear the room faster?' },
+];
+
+const VICTORY_AWARDS: readonly { title: string; line: string }[] = [
+  { title: 'OSHA MIRACLE', line: 'Walked through a fuel-air bomb with all original limbs attached.' },
+  { title: 'MATCHSTICK WHISPERER', line: 'Read the blue flame halo like a seasoned coal miner.' },
+  { title: 'EYEBROWS INTACT', line: 'Statistically improbable survival achieved.' },
+];
+
+export interface TinderTestHarness {
+  getDiagnostics(): RendererDiagnostics;
+  setState(state: string): { state: string };
+  setPausedForScreenshot(paused: boolean): void;
+  setSeed(seed: number): void;
+  triggerExplosion(): void;
+  triggerScan(): void;
+}
+
+declare global {
+  interface Window {
+    __THREE_GAME_DIAGNOSTICS__?: () => RendererDiagnostics;
+    __TINDER_TEST__?: TinderTestHarness;
+  }
+}
+
+export class TinderGame {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly hudRoot: HTMLElement;
+  private readonly flashOverlay: HTMLElement | null;
+
+  private readonly scene = new THREE.Scene();
+  private readonly cameraRig: CameraRig;
+  private gpu!: WebGPUContext;
+  private readonly mats: MaterialLibrary;
+  private readonly fluid: FluidSolver;
+  private readonly hazards = new HazardSystem();
+  private readonly world: WorldBuilder;
+  private readonly gasVis: GasVisualizer;
+  private readonly gore: GoreVfxSystem;
+  private readonly sound = new SoundEngine();
+  private readonly input: InputController;
+  private readonly hud: HudController;
+  private readonly loop: GameLoop;
+
+  private readonly player: WorkerCharacter;
+  private readonly bots: PartyCoworker[] = [];
+
+  private rng: SeededRng = createSeededRng(1337);
+  private mode: GameMode = 'solo';
+  private phase: GamePhase = 'title';
+  private levelIndex = 0;
+  private currentPlan: FloorplanDef = FLOORPLANS[0];
+
+  private timerSec = 75;
+  private matchesLeft = 3;
+  private matchesMax = 4;
+  private scanCooldown = 0;
+  private readonly scanCooldownMax = 3.2;
+  private statusBanner = '';
+  private statusBannerTimer = 0;
+  private impactFlashVal = 0;
+  private killcamTimer = 0;
+  private smokeAlarmTimer = 0;
+
+  private deathsTotal = 0;
+  private deathHeadline = 'OSHA INCIDENT #409';
+  private deathDetail = '';
+  private awardTitle = '';
+  private awardLine = '';
+  private victoryTimeSec = 0;
+
+  private lastLelPercent = 0;
+  private lastWindStress = 0;
+  private lastInteractionHint = '';
+
+  constructor(canvas: HTMLCanvasElement, hudRoot: HTMLElement) {
+    this.canvas = canvas;
+    this.hudRoot = hudRoot;
+    this.flashOverlay = document.getElementById('impact-flash');
+
+    this.scene.background = new THREE.Color(0x090b10);
+    this.cameraRig = new CameraRig(window.innerWidth / Math.max(1, window.innerHeight));
+
+    this.setupBaseLighting();
+
+    this.mats = createMaterialLibrary();
+    this.fluid = new FluidSolver({ cols: 96, rows: 64, worldWidth: 24, worldDepth: 16 });
+    this.world = new WorldBuilder(this.mats);
+    this.gasVis = new GasVisualizer(this.fluid);
+    this.gore = new GoreVfxSystem(24, 16, this.mats);
+
+    this.scene.add(this.world.root);
+    this.scene.add(this.gasVis.group);
+    this.scene.add(this.gore.group);
+
+    this.player = new WorkerCharacter({
+      name: 'YOU',
+      suitColor: 0xf97316,
+      hatColor: 0xfacc15,
+      castFlameShadow: true,
+    });
+    this.scene.add(this.player.group);
+
+    // 2 chaotic OSHA coworkers for Party Chaos mode
+    for (let i = 0; i < 2; i++) {
+      const bot = new PartyCoworker(i);
+      bot.character.group.visible = false;
+      this.scene.add(bot.character.group);
+      this.bots.push(bot);
+    }
+
+    this.input = new InputController(this.canvas, () => this.sound.unlock());
+    this.hud = new HudController(this.hudRoot, {
+      onStart: (mode) => this.startMode(mode),
+      onRetry: () => this.restartCurrentLevel(false),
+      onNextLevel: () => this.advanceLevel(),
+      onToggleMute: () => {
+        this.sound.unlock();
+        this.sound.toggleMute();
+      },
+      onCleanFloor: () => this.gore.clearPersistentCrimeScene(),
+      onBackToTitle: () => {
+        this.phase = 'title';
+        this.loop.setSlowMo(1);
+        this.cameraRig.exitKillcam();
+      },
+    });
+
+    this.loop = new GameLoop({
+      onSimStep: (simDt, elapsed) => this.stepSim(simDt, elapsed),
+      onRenderFrame: (realDt, elapsed) => this.renderFrame(realDt, elapsed),
+    });
+
+    window.addEventListener('resize', this.handleResize);
+  }
+
+  async init(): Promise<void> {
+    try {
+      this.gpu = await createWebGPUContext(this.canvas, this.scene, this.cameraRig.camera);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.hud.showFatalWebGPUError(msg);
+      throw err;
+    }
+
+    this.loadLevel(0, true);
+    this.exposeTestHooks();
+    this.loop.start();
+  }
+
+  private setupBaseLighting(): void {
+    // Low moody industrial ambient so players stay oriented even when a match blows out,
+    // while the dynamic shadow-casting flame light owns the drama and shadows.
+    const hemi = new THREE.HemisphereLight(0x526b8c, 0x161922, 0.58);
+    this.scene.add(hemi);
+
+    const moonKey = new THREE.DirectionalLight(0x88a8d8, 0.42);
+    moonKey.position.set(-8, 18, 9);
+    moonKey.castShadow = true;
+    moonKey.shadow.mapSize.set(1024, 1024);
+    moonKey.shadow.camera.left = -15;
+    moonKey.shadow.camera.right = 15;
+    moonKey.shadow.camera.top = 12;
+    moonKey.shadow.camera.bottom = -12;
+    moonKey.shadow.camera.near = 2;
+    moonKey.shadow.camera.far = 36;
+    moonKey.shadow.bias = -0.001;
+    this.scene.add(moonKey);
+  }
+
+  private startMode(mode: GameMode): void {
+    this.sound.unlock();
+    this.mode = mode;
+    this.deathsTotal = 0;
+    this.loadLevel(0, true);
+    this.phase = 'playing';
+    this.sound.playMatchStrike(this.rng);
+    this.showBanner(
+      mode === 'party' ? 'PARTY CHAOS — STICK WITH THE LIGHT!' : 'STRUCK MATCH #1 — WATCH THE GAS!',
+      2.6,
+    );
+  }
+
+  private advanceLevel(): void {
+    this.sound.unlock();
+    const nextIdx = (this.levelIndex + 1) % FLOORPLANS.length;
+    this.loadLevel(nextIdx, true);
+    this.phase = 'playing';
+    this.sound.playMatchStrike(this.rng);
+    this.showBanner(this.currentPlan.name, 2.4);
+  }
+
+  private restartCurrentLevel(clearCrimeScene: boolean): void {
+    this.sound.unlock();
+    this.loadLevel(this.levelIndex, clearCrimeScene);
+    this.phase = 'playing';
+    this.sound.playMatchStrike(this.rng);
+  }
+
+  private loadLevel(index: number, clearCrimeScene: boolean): void {
+    this.levelIndex = index;
+    this.currentPlan = FLOORPLANS[index];
+    this.loop.setSlowMo(1);
+    this.cameraRig.exitKillcam();
+
+    this.fluid.clearStaticSolids();
+    for (const w of this.currentPlan.walls) {
+      this.fluid.stampStaticRect(w.x, w.z, w.w, w.d);
+    }
+    this.fluid.resetFields();
+
+    this.hazards.loadFloorplan(this.currentPlan);
+    this.world.buildFloorplan(this.currentPlan, this.hazards);
+
+    this.gore.clearTransientParticles();
+    if (clearCrimeScene) {
+      this.gore.clearPersistentCrimeScene();
+    }
+
+    this.timerSec = this.currentPlan.timeLimitSec;
+    this.matchesMax = this.currentPlan.matchesStart;
+    this.matchesLeft = this.matchesMax - 1; // 1st match already lit in hand!
+    this.scanCooldown = 0;
+    this.killcamTimer = 0;
+    this.smokeAlarmTimer = 0;
+
+    this.player.spawnAt(this.currentPlan.spawn.x, this.currentPlan.spawn.z, true, 18);
+
+    // Spawn coworkers in Party Chaos mode (only YOU start with the lit match so they huddle!)
+    for (let i = 0; i < this.bots.length; i++) {
+      const bot = this.bots[i];
+      if (this.mode === 'party') {
+        const sp = this.currentPlan.partySpawns[(i + 1) % this.currentPlan.partySpawns.length];
+        bot.spawn(sp.x, sp.z, false);
+      } else {
+        bot.character.killHide();
+      }
+    }
+
+    // Pre-warm fluid puddles and leaks for 1.8s so swirling vapor pockets exist immediately
+    const preSteps = 90;
+    for (let i = 0; i < preSteps; i++) {
+      this.hazards.step(1 / 50, this.fluid, 1.0, this.rng);
+      this.fluid.step(1 / 50);
+    }
+    this.fluid.pendingBlasts.length = 0;
+
+    this.cameraRig.snapTo(this.player.x, this.player.z);
+    this.world.sync(this.hazards, 0);
+  }
+
+  private showBanner(text: string, sec = 2.0): void {
+    this.statusBanner = text;
+    this.statusBannerTimer = sec;
+  }
+
+  private stepSim(dt: number, elapsed: number): void {
+    const snap = this.input.sample(this.cameraRig.camera, dt);
+
+    if (snap.mutePressed) {
+      this.sound.toggleMute();
+    }
+
+    if (snap.retryPressed && (this.phase === 'playing' || this.phase === 'dead' || this.phase === 'killcam')) {
+      this.restartCurrentLevel(false);
+      return;
+    }
+
+    if (this.phase === 'title') {
+      // Gentle live background diorama fluid animation behind the title overlay
+      this.hazards.step(dt * 0.5, this.fluid, 0.85, this.rng);
+      this.fluid.step(dt * 0.5);
+      this.world.sync(this.hazards, elapsed);
+      this.sound.updateContinuous(dt, 0, false, this.rng);
+      return;
+    }
+
+    if (this.statusBannerTimer > 0) {
+      this.statusBannerTimer = Math.max(0, this.statusBannerTimer - dt);
+      if (this.statusBannerTimer <= 0) this.statusBanner = '';
+    }
+
+    this.scanCooldown = Math.max(0, this.scanCooldown - dt);
+
+    // Escalate leak pressure smoothly as the round clock counts down
+    const timeFrac = 1 - Math.max(0, this.timerSec / this.currentPlan.timeLimitSec);
+    const modeScale = this.mode === 'party' ? 1.18 : 1.0;
+    const pressureRamp = (1.0 + timeFrac * 0.55) * modeScale;
+
+    if (this.phase === 'playing') {
+      this.timerSec = Math.max(0, this.timerSec - dt);
+      if (this.timerSec <= 0) {
+        // Time ran out: total facility flashover!
+        this.fluid.injectBlast(
+          this.player.x,
+          this.player.z,
+          5.0,
+          19,
+          'Facility Pressure Overdose',
+          'You ran out of time and the building spontaneously self-destructed.',
+        );
+      }
+
+      // Trigger Sniff / Scan vapor contour pulse
+      if (snap.scanPressed && this.scanCooldown <= 0 && (this.player.alive || this.player.ghostMode)) {
+        this.scanCooldown = this.scanCooldownMax;
+        this.gasVis.triggerScanPulse(this.player.x, this.player.z);
+        this.sound.playSniffScan();
+        this.showBanner('SNIFF SCAN — READING VAPOR CONTOURS', 1.4);
+      }
+
+      // Strike a fresh match
+      if (snap.strikePressed && this.player.alive && !this.player.flame.lit) {
+        if (this.matchesLeft > 0) {
+          this.matchesLeft--;
+          this.player.flame.strike(18);
+          this.sound.playMatchStrike(this.rng);
+          this.showBanner(`MATCH STRUCK (${this.matchesLeft} LEFT)`, 1.3);
+        } else {
+          this.showBanner('OUT OF MATCHES! RUN IN THE DARK!', 1.5);
+        }
+      }
+
+      // Left-Click: slap doors, toggle fans, crank valves, or shove coworkers!
+      if (snap.leftPressed && (this.player.alive || this.player.ghostMode)) {
+        this.player.triggerSlap();
+        const reachX = this.player.x + Math.sin(this.player.yaw) * 0.9;
+        const reachZ = this.player.z + Math.cos(this.player.yaw) * 0.9;
+
+        // Strong gust of air when slapping/fanning!
+        this.fluid.injectImpulse(
+          reachX,
+          reachZ,
+          1.75,
+          Math.sin(this.player.yaw) * 11,
+          Math.cos(this.player.yaw) * 11,
+        );
+
+        const interacted = this.hazards.tryInteract(reachX, reachZ, 1.35);
+        if (interacted) {
+          this.showBanner(interacted.label, 1.5);
+          if (interacted.events.doorSlammed) this.sound.playDoorSlam(this.rng);
+          if (interacted.events.fanToggled) this.sound.playSwitchSnap(true);
+          if (interacted.events.valveShut) this.sound.playSwitchSnap(false);
+        } else if (this.mode === 'party') {
+          // Try shoving a coworker!
+          for (const bot of this.bots) {
+            if (!bot.character.alive) continue;
+            const d = Math.hypot(bot.character.x - reachX, bot.character.z - reachZ);
+            if (d < 1.6) {
+              const dx = (bot.character.x - this.player.x) / Math.max(0.2, d);
+              const dz = (bot.character.z - this.player.z) / Math.max(0.2, d);
+              bot.character.applyKnockback(dx * 12, dz * 12);
+              this.sound.playShove(this.rng);
+              this.showBanner(`SHOVED ${bot.character.name}!`, 1.4);
+            }
+          }
+        }
+      }
+
+      // Update player character & bidirectional flame
+      if (this.player.alive || this.player.ghostMode) {
+        const { flameResult, speed } = this.player.update(
+          dt,
+          elapsed,
+          snap.moveX,
+          snap.moveZ,
+          snap.worldAimX,
+          snap.worldAimZ,
+          snap.rightDown,
+          this.currentPlan.walls,
+          this.hazards.doorColliders,
+          this.fluid,
+        );
+
+        const noseProbe = this.fluid.probe(this.player.x, this.player.z);
+        const peakLel = Math.max(noseProbe.lelRatio, flameResult.lelRatio);
+        this.lastLelPercent = peakLel * 100;
+        this.lastWindStress = flameResult.windStress;
+        this.lastInteractionHint = this.hazards.getNearestHint(this.player.x, this.player.z);
+
+        if (flameResult.blewOut) {
+          this.sound.playFlameBlowout();
+          this.showBanner('GUST BLEW OUT YOUR MATCH! PRESS [E]', 2.0);
+        } else if (flameResult.burnedOut) {
+          this.sound.playFlameBlowout();
+          this.showBanner('MATCH BURNED OUT! PRESS [E]', 2.0);
+        }
+
+        // Check flour sack disturbance
+        if (this.player.alive) {
+          const burstPos = this.hazards.checkDisturbance(this.player.x, this.player.z, speed, this.fluid);
+          if (burstPos) {
+            this.gore.stampFlourRing(burstPos.x, burstPos.z, 2.2);
+            this.sound.playFlourPuff();
+            this.showBanner('FLOUR DUST CLOUD! DO NOT SPARK IT!', 1.8);
+          }
+
+          // Check exit hatch win condition
+          const distExit = Math.hypot(
+            this.player.x - this.currentPlan.exit.x,
+            this.player.z - this.currentPlan.exit.z,
+          );
+          if (distExit <= this.currentPlan.exit.radius) {
+            this.triggerVictory();
+          }
+        }
+      }
+
+      // Update chaotic Party Coworkers
+      if (this.mode === 'party') {
+        let aliveCount = this.player.alive ? 1 : 0;
+        for (const bot of this.bots) {
+          const res = bot.update(
+            dt,
+            elapsed,
+            this.player.x,
+            this.player.z,
+            this.player.flame.lit,
+            this.currentPlan,
+            this.currentPlan.walls,
+            this.hazards.doorColliders,
+            this.hazards,
+            this.fluid,
+            this.rng,
+          );
+          if (res.reachedExit) {
+            this.showBanner(`${bot.character.name} ESCAPED!`, 1.8);
+          }
+          if (bot.character.alive && !bot.character.escaped) {
+            aliveCount++;
+          }
+        }
+
+        // If player is a Soot Ghost and all coworkers died or escaped, end the round!
+        if (this.player.ghostMode && aliveCount === 0) {
+          this.phase = 'dead';
+        }
+      }
+    }
+
+    // Step hazards & 2D Navier-Stokes fluid solver
+    const hazardEvents = this.hazards.step(dt, this.fluid, pressureRamp, this.rng);
+    if (hazardEvents.boilerBurped) {
+      this.sound.playBoilerBurp();
+      this.cameraRig.addTrauma(0.18);
+    }
+    if (hazardEvents.propaneIgnited) {
+      this.showBanner('PROPANE CANISTER ROCKETING!!', 1.8);
+    }
+
+    this.fluid.step(dt);
+
+    // Process combustion BlastEvents!
+    while (this.fluid.pendingBlasts.length > 0) {
+      const blast = this.fluid.pendingBlasts.shift();
+      if (blast) this.handleBlastEvent(blast);
+    }
+
+    this.gore.update(dt, this.fluid, this.rng);
+    this.world.sync(this.hazards, elapsed);
+
+    // Continuous fluid-driven audio (gas hiss + Geiger LEL clicks)
+    this.sound.updateContinuous(dt, this.lastLelPercent / 100, this.phase === 'playing', this.rng);
+
+    // Lone comedic smoke alarm beep echoing in the rubble after death
+    if (this.phase === 'dead') {
+      this.smokeAlarmTimer -= dt;
+      if (this.smokeAlarmTimer <= 0) {
+        this.sound.playSmokeAlarmBeep();
+        this.smokeAlarmTimer = 2.6;
+      }
+    }
+  }
+
+  private handleBlastEvent(blast: BlastEvent): void {
+    // 1. Anticipation plink + micro hitstop + comic impact flash + heavy trauma shake
+    this.sound.playAnticipationPlink();
+    this.sound.playExplosion(blast.intensity, this.rng);
+    this.loop.hitstop(85, 0.04);
+    this.cameraRig.addTrauma(0.85);
+    this.cameraRig.punchFov(8.5);
+    this.triggerComicFlash();
+
+    this.gasVis.spawnBlastLight(blast.x, blast.z, blast.intensity);
+    this.gore.spawnExplosionVfx(blast.x, blast.z, blast.intensity, this.rng);
+
+    const doorBlown = this.hazards.applyBlastToHazards(blast.x, blast.z, blast.intensity, this.rng);
+    if (doorBlown) {
+      this.sound.playDoorSlam(this.rng);
+    }
+
+    const lethalRadius = 3.8 + blast.intensity * 0.12;
+
+    // 2. Check coworkers caught in blast
+    for (const bot of this.bots) {
+      if (!bot.character.alive) continue;
+      const dx = bot.character.x - blast.x;
+      const dz = bot.character.z - blast.z;
+      const d = Math.hypot(dx, dz);
+      if (d < lethalRadius) {
+        const nx = dx / Math.max(0.2, d);
+        const nz = dz / Math.max(0.2, d);
+        this.gore.spawnComedicGibs(
+          bot.character.x,
+          bot.character.z,
+          nx,
+          nz,
+          bot.character.flame.lit,
+          this.fluid,
+          this.rng,
+        );
+        bot.character.killHide();
+        this.sound.playWetSplat(this.rng);
+        this.showBanner(`${bot.character.name} VAPORIZED!`, 2.0);
+      } else if (d < lethalRadius + 2.8) {
+        const nx = dx / Math.max(0.2, d);
+        const nz = dz / Math.max(0.2, d);
+        bot.character.applyKnockback(nx * 14, nz * 14);
+      }
+    }
+
+    // 3. Check player caught in blast!
+    if (this.player.alive && this.phase === 'playing') {
+      const dx = this.player.x - blast.x;
+      const dz = this.player.z - blast.z;
+      const d = Math.hypot(dx, dz);
+      if (d < lethalRadius) {
+        const nx = dx / Math.max(0.2, d);
+        const nz = dz / Math.max(0.2, d);
+        this.gore.spawnComedicGibs(
+          this.player.x,
+          this.player.z,
+          nx,
+          nz,
+          this.player.flame.lit,
+          this.fluid,
+          this.rng,
+        );
+        this.sound.playWetSplat(this.rng);
+        this.deathsTotal++;
+
+        const award = this.rng.pick(DEATH_AWARDS);
+        this.deathHeadline = this.rng.pick(DEATH_HEADLINES);
+        this.deathDetail = `${blast.cause}. Culprit: ${blast.culprit}.`;
+        this.awardTitle = award.title;
+        this.awardLine = award.line;
+
+        // If Party Chaos has living coworkers, enter Soot Ghost mode after brief killcam!
+        const livingBots = this.mode === 'party' && this.bots.some((b) => b.character.alive && !b.character.escaped);
+        if (livingBots) {
+          this.player.enterGhostMode(this.player.x, this.player.z);
+          this.showBanner('YOU BLEW UP! HAUNT SURVIVORS AS A SOOT GHOST!', 2.6);
+        } else {
+          this.player.killHide();
+          this.phase = 'killcam';
+          this.killcamTimer = 1.45;
+          this.smokeAlarmTimer = 1.6;
+          this.loop.setSlowMo(0.32);
+          this.cameraRig.enterKillcam(blast.x, blast.z);
+        }
+      } else if (d < lethalRadius + 3.0) {
+        // Survived at outer blast edge — knockback + blow out match!
+        const nx = dx / Math.max(0.2, d);
+        const nz = dz / Math.max(0.2, d);
+        this.player.applyKnockback(nx * 13, nz * 13);
+        this.player.flame.extinguish();
+        this.showBanner('BLAST WAVE KNOCKED OUT YOUR MATCH!', 1.8);
+      }
+    }
+  }
+
+  private triggerComicFlash(): void {
+    this.impactFlashVal = 1.0;
+    if (this.flashOverlay) {
+      this.flashOverlay.animate(
+        [{ opacity: 0.85 }, { opacity: 0.18, offset: 0.35 }, { opacity: 0 }],
+        { duration: 150, easing: 'ease-out' },
+      );
+    }
+  }
+
+  private triggerVictory(): void {
+    this.phase = 'victory';
+    this.victoryTimeSec = this.currentPlan.timeLimitSec - this.timerSec;
+    const award = this.rng.pick(VICTORY_AWARDS);
+    this.awardTitle = award.title;
+    this.awardLine = award.line;
+    this.sound.playVictoryFanfare();
+  }
+
+  private renderFrame(realDt: number, _elapsed: number): void {
+    // Killcam timer decays in real time so slow-mo blast replay feels cinematic & snappy
+    if (this.phase === 'killcam') {
+      this.killcamTimer -= realDt;
+      if (this.killcamTimer <= 0) {
+        this.phase = 'dead';
+        this.loop.setSlowMo(1);
+      }
+    }
+
+    // Decay TSL comic impact flash cleanly
+    if (this.impactFlashVal > 0.001) {
+      this.impactFlashVal = Math.max(0, this.impactFlashVal - realDt * 7.5);
+    }
+
+    const scanStrength = this.gasVis.update(realDt);
+    this.gpu.impactFlashUniform.value = this.impactFlashVal;
+    this.gpu.dangerVignetteUniform.value = THREE.MathUtils.clamp((this.lastLelPercent - 48) / 52, 0, 1);
+    this.gpu.scanPulseUniform.value = scanStrength;
+
+    this.cameraRig.update(
+      realDt,
+      this.player.x,
+      this.player.z,
+      this.player.handWorldX,
+      this.player.handWorldZ,
+    );
+
+    this.gpu.render();
+    this.hud.update(this.buildHudSnapshot());
+  }
+
+  private buildHudSnapshot(): HudSnapshot {
+    const aliveBots = this.bots.filter((b) => b.character.alive && !b.character.escaped).length;
+    const survivorsAlive = (this.player.alive ? 1 : 0) + (this.mode === 'party' ? aliveBots : 0);
+    return {
+      phase: this.phase,
+      mode: this.mode,
+      levelIndex: this.levelIndex,
+      levelCount: FLOORPLANS.length,
+      levelName: this.currentPlan.name,
+      levelSubtitle: this.currentPlan.subtitle,
+      timerSec: this.timerSec,
+      matchesLeft: this.matchesLeft,
+      matchesMax: this.matchesMax,
+      matchBurnRatio: this.player.flame.burnRemainingSec / Math.max(1, this.player.flame.maxBurnSec),
+      flameLit: this.player.flame.lit,
+      flameShielded: this.player.flame.shielded,
+      lelPercent: this.lastLelPercent,
+      windStress: this.lastWindStress,
+      scanReadyRatio: 1 - this.scanCooldown / this.scanCooldownMax,
+      scanActive: this.scanCooldown > this.scanCooldownMax - 1.5,
+      ghostMode: this.player.ghostMode,
+      survivorsAlive,
+      totalCrew: this.mode === 'party' ? 1 + this.bots.length : 1,
+      deathsTotal: this.deathsTotal,
+      muted: this.sound.isMuted(),
+      interactionHint: this.lastInteractionHint,
+      statusBanner: this.statusBanner,
+      deathHeadline: this.deathHeadline,
+      deathDetail: this.deathDetail,
+      awardTitle: this.awardTitle,
+      awardLine: this.awardLine,
+      victoryTimeSec: this.victoryTimeSec,
+      paused: this.loop.isPaused(),
+    };
+  }
+
+  private exposeTestHooks(): void {
+    const getDiagnostics = (): RendererDiagnostics => {
+      const info = this.gpu.renderer.info;
+      return {
+        backend: 'webgpu',
+        drawCalls: info.render.drawCalls ?? info.render.calls ?? 0,
+        triangles: info.render.triangles ?? 0,
+        geometries: info.memory.geometries ?? 0,
+        textures: info.memory.textures ?? 0,
+        fps: this.loop.getFps(),
+        fluidCells: this.fluid.count,
+        activeFuelTotal: Number(this.fluid.activeFuelTotal.toFixed(1)),
+        activeFireCells: this.fluid.activeFireCells,
+        activeGibs: this.gore.activeChunkCount,
+      };
+    };
+
+    window.__THREE_GAME_DIAGNOSTICS__ = getDiagnostics;
+    window.__TINDER_TEST__ = {
+      getDiagnostics,
+      setSeed: (seed: number) => {
+        this.rng = createSeededRng(seed);
+      },
+      setPausedForScreenshot: (paused: boolean) => {
+        this.loop.setPaused(paused);
+      },
+      triggerScan: () => {
+        this.gasVis.triggerScanPulse(this.player.x, this.player.z);
+      },
+      triggerExplosion: () => {
+        this.fluid.injectBlast(
+          this.player.x + 0.5,
+          this.player.z,
+          4.2,
+          16,
+          'Test Detonation',
+          'Simulated high-concentration ignition',
+        );
+      },
+      setState: (state: string) => {
+        if (state === 'title') {
+          this.phase = 'title';
+          this.loadLevel(0, true);
+        } else if (state === 'active-play') {
+          this.mode = 'party';
+          this.loadLevel(0, true);
+          this.phase = 'playing';
+          this.player.x = -5.6;
+          this.player.z = 3.2;
+          this.cameraRig.snapTo(this.player.x, this.player.z);
+          this.gasVis.triggerScanPulse(this.player.x, this.player.z);
+          for (let i = 0; i < 15; i++) this.stepSim(1 / 60, i / 60);
+        } else if (state === 'explosion') {
+          this.mode = 'party';
+          this.loadLevel(0, true);
+          this.phase = 'playing';
+          this.player.x = -1.2;
+          this.player.z = 3.2;
+          this.fluid.injectBlast(-1.0, 3.2, 4.4, 17, 'YOU', 'Waved a match directly over the garage puddle');
+          for (let i = 0; i < 10; i++) this.stepSim(1 / 60, i / 60);
+        } else if (state === 'dead') {
+          this.mode = 'solo';
+          this.loadLevel(0, true);
+          this.phase = 'playing';
+          this.player.x = -1.2;
+          this.player.z = 3.2;
+          this.fluid.injectBlast(-1.2, 3.2, 4.4, 17, 'YOU', 'Open flame met concentrated gasoline vapor');
+          this.stepSim(1 / 60, 0.1);
+          this.phase = 'dead';
+          this.loop.setSlowMo(1);
+        } else if (state === 'victory') {
+          this.mode = 'solo';
+          this.loadLevel(0, true);
+          this.triggerVictory();
+        }
+        return { state };
+      },
+    };
+  }
+
+  private handleResize = (): void => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.cameraRig.resize(w, h);
+    this.gpu?.resize(w, h);
+  };
+
+  dispose(): void {
+    window.removeEventListener('resize', this.handleResize);
+    this.loop.stop();
+    this.input.dispose();
+    this.sound.dispose();
+    this.player.dispose();
+    for (const b of this.bots) b.dispose();
+    this.world.dispose();
+    this.gasVis.dispose();
+    this.gore.dispose();
+    this.fluid.dispose();
+    this.mats.dispose();
+    this.gpu?.dispose();
+  }
+}
