@@ -107,6 +107,40 @@ export function createMaterialLibrary(): MaterialLibrary {
   );
   textures.push(floorColorTex);
 
+  // 1b. Matching concrete tile bump/roughness map so matchlight catches real grout & micro-grain!
+  const floorBumpTex = makeCanvasTexture(
+    512,
+    512,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#c8c8c8';
+      ctx.fillRect(0, 0, w, h);
+      for (let i = 0; i < 3600; i++) {
+        const x = (i * 97) % w;
+        const y = (i * 211 + Math.floor(i / 5)) % h;
+        const v = 165 + ((i * 31) % 60);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(x, y, 2, 2);
+      }
+      ctx.strokeStyle = '#202020';
+      ctx.lineWidth = 6;
+      const step = w / 4;
+      for (let i = 0; i <= 4; i++) {
+        ctx.beginPath();
+        ctx.moveTo(i * step, 0);
+        ctx.lineTo(i * step, h);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, i * step);
+        ctx.lineTo(w, i * step);
+        ctx.stroke();
+      }
+    },
+    6,
+    4,
+    false,
+  );
+  textures.push(floorBumpTex);
+
   // 2. Industrial wall paneling with hazard bottom stripe
   const wallTex = makeCanvasTexture(
     256,
@@ -220,36 +254,40 @@ export function createMaterialLibrary(): MaterialLibrary {
   );
   textures.push(burlapTex);
 
-  // Iridescent TSL gasoline puddle material (oily clearcoat + animated rainbow sheen!)
+  // Realistic dark glossy gasoline slick with subtle oil-film sheen (not a neon rainbow disc!)
   const puddleGas = new MeshPhysicalNodeMaterial({
-    roughness: 0.08,
-    metalness: 0.25,
+    roughness: 0.07,
+    metalness: 0.28,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
+    clearcoatRoughness: 0.05,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.84,
     depthWrite: false,
   });
   const pUv = uv();
-  const ripple = sin(pUv.x.mul(14.0).add(time.mul(1.2))).mul(cos(pUv.y.mul(12.0).sub(time.mul(0.9))));
-  const oilR = sin(ripple.mul(4.5).add(time.mul(0.7))).mul(0.5).add(0.5);
-  const oilG = sin(ripple.mul(4.5).add(time.mul(0.7)).add(2.1)).mul(0.5).add(0.5);
-  const oilB = sin(ripple.mul(4.5).add(time.mul(0.7)).add(4.2)).mul(0.5).add(0.5);
-  const darkBase = color(0x14171c);
-  const iridTint = vec3(oilR.mul(0.45), oilG.mul(0.52), oilB.mul(0.62));
-  puddleGas.colorNode = mix(darkBase, iridTint, float(0.42));
-  puddleGas.emissiveNode = iridTint.mul(0.14);
+  const ripple = sin(pUv.x.mul(10.0).add(time.mul(0.8))).mul(cos(pUv.y.mul(9.0).sub(time.mul(0.6))));
+  const oilR = sin(ripple.mul(3.2).add(time.mul(0.4))).mul(0.5).add(0.5);
+  const oilG = sin(ripple.mul(3.2).add(time.mul(0.4)).add(2.0)).mul(0.5).add(0.5);
+  const oilB = sin(ripple.mul(3.2).add(time.mul(0.4)).add(4.0)).mul(0.5).add(0.5);
+  const darkBase = color(0x0c0f14);
+  const iridTint = vec3(oilR.mul(0.28), oilG.mul(0.32), oilB.mul(0.4));
+  puddleGas.colorNode = mix(darkBase, iridTint, float(0.24));
+  puddleGas.emissiveNode = iridTint.mul(0.03);
 
   const materials = {
     floor: new MeshStandardNodeMaterial({
       map: floorColorTex,
-      roughness: 0.72,
-      metalness: 0.08,
+      bumpMap: floorBumpTex,
+      bumpScale: 0.045,
+      roughness: 0.58,
+      metalness: 0.14,
     }),
     wallBody: new MeshStandardNodeMaterial({
       map: wallTex,
-      roughness: 0.76,
-      metalness: 0.14,
+      bumpMap: wallTex,
+      bumpScale: 0.03,
+      roughness: 0.68,
+      metalness: 0.18,
     }),
     wallTop: new MeshStandardNodeMaterial({
       color: 0x16191f,

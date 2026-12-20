@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { MeshPhysicalNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
 import type { SeededRng } from '../core/rng';
+import type { WallRect } from '../core/types';
+import { resolveCircleWorldCollision, type DoorColliderSegment } from '../level/collision';
 import type { MaterialLibrary } from './materials';
 import type { FluidSolver } from '../sim/fluid-solver';
 
 interface ParticleChunk {
-  active: boolean;
-  kind: 'gib' | 'bone' | 'spark' | 'smoke' | 'hat';
+  kind: 'gib' | 'bone' | 'spark';
   x: number;
   y: number;
   z: number;
@@ -25,26 +26,45 @@ interface ParticleChunk {
   settled: boolean;
 }
 
-export interface SeveredFlamingHand {
+export interface FlamingProp {
   active: boolean;
   x: number;
   y: number;
   z: number;
   vx: number;
+  vy: number;
   vz: number;
   rotY: number;
   spin: number;
   burnLife: number;
+  armDelay: number;
+  culprit: string;
+  cause: string;
   mesh: THREE.Group;
   light: THREE.PointLight;
 }
 
+interface IconicDebris {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  vrx: number;
+  vry: number;
+  mesh: THREE.Group;
+}
+
 /**
- * High-fidelity comedic gore & persistent crime-scene floor decal system:
- *  - Persistent 1024x680 floor canvas accumulates glossy crimson splatters, ragdoll smears,
- *    scorch craters, and Wile-E-Coyote blast silhouettes across instant retries!
- *  - GPU-instanced physics chunks: glossy gibs, white bones, sparks, smoke puffs, hardhats
- *  - Severed Flaming Hand: pops off on detonation and skids across the floor carrying a live match!
+ * Wall-sealed comedic gore & crisp explosion VFX:
+ *  - All gibs, bones, sparks, severed hand, and tossed matches collide strictly with walls
+ *    and closed doors so blood NEVER bleeds into neighboring rooms!
+ *  - Stretched velocity-aligned spark streaks instead of silly floating smoke balls
+ *  - Throttled 512x340 glossy crime-scene floor decal canvas (zero explosion lag!)
  */
 export class GoreVfxSystem {
   readonly group = new THREE.Group();
@@ -58,21 +78,23 @@ export class GoreVfxSystem {
   private readonly decalMesh: THREE.Mesh;
   private readonly decalMat: MeshPhysicalNodeMaterial;
   private decalDirty = false;
+  private decalUploadTimer = 0;
 
-  private readonly maxGibs = 80;
-  private readonly maxBones = 36;
+  private readonly maxGibs = 56;
+  private readonly maxBones = 24;
   private readonly maxSparks = 110;
-  private readonly maxSmoke = 64;
 
   private readonly gibInst: THREE.InstancedMesh;
   private readonly boneInst: THREE.InstancedMesh;
   private readonly sparkInst: THREE.InstancedMesh;
-  private readonly smokeInst: THREE.InstancedMesh;
 
   private readonly chunks: ParticleChunk[] = [];
   private readonly dummy = new THREE.Object3D();
+  private readonly lookTarget = new THREE.Vector3();
 
-  readonly severedHand: SeveredFlamingHand;
+  readonly severedHand: FlamingProp;
+  readonly tossedMatch: FlamingProp;
+  private readonly iconicProps: IconicDebris[] = [];
   private readonly ownedGeo: THREE.BufferGeometry[] = [];
   private readonly ownedMat: THREE.Material[] = [];
 
@@ -82,10 +104,10 @@ export class GoreVfxSystem {
     this.worldWidth = worldWidth;
     this.worldDepth = worldDepth;
 
-    // 1. Persistent Crime-Scene Decal Overlay (glossy clearcoat so firelight glints off splatter!)
+    // 512x340 persistent crime-scene floor canvas (4x faster GPU uploads, crisp decals)
     this.decalCanvas = document.createElement('canvas');
-    this.decalCanvas.width = 1024;
-    this.decalCanvas.height = 684;
+    this.decalCanvas.width = 512;
+    this.decalCanvas.height = 340;
     const ctx = this.decalCanvas.getContext('2d');
     if (!ctx) throw new Error('Failed to create 2D context for crime-scene decal canvas');
     this.decalCtx = ctx;
@@ -100,106 +122,136 @@ export class GoreVfxSystem {
       depthWrite: false,
       roughness: 0.16,
       metalness: 0.05,
-      clearcoat: 0.9,
+      clearcoat: 0.85,
       clearcoatRoughness: 0.1,
     });
     const decalGeo = this.trackGeo(new THREE.PlaneGeometry(worldWidth, worldDepth));
     this.decalMesh = new THREE.Mesh(decalGeo, this.decalMat);
     this.decalMesh.rotation.x = -Math.PI * 0.5;
-    this.decalMesh.position.y = 0.018;
+    this.decalMesh.position.y = 0.016;
     this.decalMesh.renderOrder = 3;
     this.group.add(this.decalMesh);
 
-    // 2. Instanced physics pools
-    const gibGeo = this.trackGeo(new THREE.DodecahedronGeometry(0.14, 0));
+    const gibGeo = this.trackGeo(new THREE.DodecahedronGeometry(0.11, 0));
     this.gibInst = new THREE.InstancedMesh(gibGeo, mats.goreGloss, this.maxGibs);
     this.gibInst.castShadow = true;
     this.gibInst.frustumCulled = false;
     this.group.add(this.gibInst);
 
-    const boneGeo = this.trackGeo(new THREE.CapsuleGeometry(0.05, 0.24, 4, 8));
+    const boneGeo = this.trackGeo(new THREE.CapsuleGeometry(0.04, 0.2, 4, 8));
     this.boneInst = new THREE.InstancedMesh(boneGeo, mats.boneClean, this.maxBones);
     this.boneInst.castShadow = true;
     this.boneInst.frustumCulled = false;
     this.group.add(this.boneInst);
 
+    // Velocity-stretched glowing hot ember streaks (crisp, directional, zero silly cubes/balls!)
     const sparkMat = this.trackMat(
       new MeshStandardNodeMaterial({
-        color: 0xffd166,
-        emissive: 0xff8c1a,
-        emissiveIntensity: 3.4,
-        roughness: 0.2,
+        color: 0xffe082,
+        emissive: 0xff7b14,
+        emissiveIntensity: 4.5,
+        roughness: 0.15,
       }),
     );
-    const sparkGeo = this.trackGeo(new THREE.OctahedronGeometry(0.075, 0));
+    const sparkGeo = this.trackGeo(new THREE.BoxGeometry(0.032, 0.032, 0.36));
     this.sparkInst = new THREE.InstancedMesh(sparkGeo, sparkMat, this.maxSparks);
     this.sparkInst.frustumCulled = false;
     this.group.add(this.sparkInst);
 
-    const smokeMat = this.trackMat(
-      new MeshStandardNodeMaterial({
-        color: 0x262428,
-        roughness: 0.95,
-        metalness: 0.02,
-      }),
-    );
-    const smokeGeo = this.trackGeo(new THREE.IcosahedronGeometry(0.28, 1));
-    this.smokeInst = new THREE.InstancedMesh(smokeGeo, smokeMat, this.maxSmoke);
-    this.smokeInst.castShadow = true;
-    this.smokeInst.frustumCulled = false;
-    this.group.add(this.smokeInst);
-
     this.hideAllInstances();
 
-    // 3. Severed Flaming Hand comedy prop!
-    const handGroup = new THREE.Group();
-    const gloveMat = this.trackMat(
-      new MeshStandardNodeMaterial({ color: 0xf4c542, roughness: 0.6 }),
-    );
-    const palm = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.18, 0.1, 0.22)), gloveMat);
-    handGroup.add(palm);
+    this.severedHand = this.createFlamingProp(mats, true);
+    this.tossedMatch = this.createFlamingProp(mats, false);
+    this.createIconicComedyProps();
+  }
 
-    const stump = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.06, 0.06, 0.14, 8)), mats.goreGloss);
-    stump.rotation.x = Math.PI * 0.5;
-    stump.position.z = -0.14;
-    handGroup.add(stump);
+  private createIconicComedyProps(): void {
+    // 2 bouncing OSHA hardhats + 2 smoking black boots for instant dark-comedy blast silhouettes!
+    const hatMat = this.trackMat(new MeshStandardNodeMaterial({ color: 0xfacc15, roughness: 0.25, metalness: 0.2 }));
+    const bootMat = this.trackMat(new MeshStandardNodeMaterial({ color: 0x16181e, roughness: 0.5 }));
 
-    const stick = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.018, 0.018, 0.42, 6)), mats.crateWood);
-    stick.rotation.x = Math.PI * 0.42;
-    stick.position.set(0, 0.08, 0.22);
-    handGroup.add(stick);
+    for (let i = 0; i < 2; i++) {
+      const hatG = new THREE.Group();
+      const dome = new THREE.Mesh(
+        this.trackGeo(new THREE.SphereGeometry(0.25, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55)),
+        hatMat,
+      );
+      dome.castShadow = true;
+      hatG.add(dome);
+      const brim = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.29, 0.3, 0.035, 14)), hatMat);
+      brim.position.set(0, 0.01, 0.05);
+      hatG.add(brim);
+      hatG.visible = false;
+      this.group.add(hatG);
+      this.iconicProps.push({ active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, vrx: 0, vry: 0, mesh: hatG });
+
+      const bootG = new THREE.Group();
+      const ankle = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.08, 0.09, 0.22, 10)), bootMat);
+      ankle.position.y = 0.11;
+      ankle.castShadow = true;
+      bootG.add(ankle);
+      const foot = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.16, 0.12, 0.28)), bootMat);
+      foot.position.set(0, 0.06, 0.07);
+      bootG.add(foot);
+      bootG.visible = false;
+      this.group.add(bootG);
+      this.iconicProps.push({ active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, vrx: 0, vry: 0, mesh: bootG });
+    }
+  }
+
+  private createFlamingProp(mats: MaterialLibrary, withGloveHand: boolean): FlamingProp {
+    const group = new THREE.Group();
+    if (withGloveHand) {
+      const gloveMat = this.trackMat(new MeshStandardNodeMaterial({ color: 0xf4c542, roughness: 0.6 }));
+      const palm = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.16, 0.09, 0.2)), gloveMat);
+      group.add(palm);
+
+      const stump = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.055, 0.055, 0.12, 8)), mats.goreGloss);
+      stump.rotation.x = Math.PI * 0.5;
+      stump.position.z = -0.12;
+      group.add(stump);
+    }
+
+    const stick = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.016, 0.016, 0.38, 6)), mats.crateWood);
+    stick.rotation.x = Math.PI * 0.44;
+    stick.position.set(0, 0.06, withGloveHand ? 0.2 : 0);
+    group.add(stick);
 
     const tipMat = this.trackMat(
       new MeshStandardNodeMaterial({
         color: 0xfff0a8,
         emissive: 0xff6a00,
-        emissiveIntensity: 3.6,
-        roughness: 0.2,
+        emissiveIntensity: 4.0,
+        roughness: 0.15,
       }),
     );
-    const tip = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.075, 0.22, 8)), tipMat);
-    tip.position.set(0, 0.24, 0.36);
-    handGroup.add(tip);
+    const tip = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.065, 0.18, 8)), tipMat);
+    tip.position.set(0, 0.2, withGloveHand ? 0.34 : 0.16);
+    group.add(tip);
 
-    const handLight = new THREE.PointLight(0xff7722, 0, 5.5, 2.0);
-    handLight.position.set(0, 0.4, 0.35);
-    handGroup.add(handLight);
+    const light = new THREE.PointLight(0xff7d24, 0, 6.5, 1.8);
+    light.position.set(0, 0.35, withGloveHand ? 0.32 : 0.14);
+    group.add(light);
 
-    handGroup.visible = false;
-    this.group.add(handGroup);
+    group.visible = false;
+    this.group.add(group);
 
-    this.severedHand = {
+    return {
       active: false,
       x: 0,
-      y: 0.12,
+      y: 0.14,
       z: 0,
       vx: 0,
+      vy: 0,
       vz: 0,
       rotY: 0,
       spin: 0,
       burnLife: 0,
-      mesh: handGroup,
-      light: handLight,
+      armDelay: 0,
+      culprit: 'You',
+      cause: 'Tossed lit match ignited gasoline vapor',
+      mesh: group,
+      light,
     };
   }
 
@@ -219,11 +271,9 @@ export class GoreVfxSystem {
     for (let i = 0; i < this.maxGibs; i++) this.gibInst.setMatrixAt(i, this.dummy.matrix);
     for (let i = 0; i < this.maxBones; i++) this.boneInst.setMatrixAt(i, this.dummy.matrix);
     for (let i = 0; i < this.maxSparks; i++) this.sparkInst.setMatrixAt(i, this.dummy.matrix);
-    for (let i = 0; i < this.maxSmoke; i++) this.smokeInst.setMatrixAt(i, this.dummy.matrix);
     this.gibInst.instanceMatrix.needsUpdate = true;
     this.boneInst.instanceMatrix.needsUpdate = true;
     this.sparkInst.instanceMatrix.needsUpdate = true;
-    this.smokeInst.instanceMatrix.needsUpdate = true;
   }
 
   clearPersistentCrimeScene(): void {
@@ -234,9 +284,15 @@ export class GoreVfxSystem {
 
   clearTransientParticles(): void {
     this.chunks.length = 0;
-    this.severedHand.active = false;
-    this.severedHand.mesh.visible = false;
-    this.severedHand.light.intensity = 0;
+    for (const p of [this.severedHand, this.tossedMatch]) {
+      p.active = false;
+      p.mesh.visible = false;
+      p.light.intensity = 0;
+    }
+    for (const d of this.iconicProps) {
+      d.active = false;
+      d.mesh.visible = false;
+    }
     this.hideAllInstances();
   }
 
@@ -254,21 +310,20 @@ export class GoreVfxSystem {
     const rPx = (radiusWorld / this.worldWidth) * this.decalCanvas.width;
     const ctx = this.decalCtx;
 
-    const grad = ctx.createRadialGradient(cx, cy, rPx * 0.12, cx, cy, rPx);
-    grad.addColorStop(0, 'rgba(10, 9, 12, 0.92)');
-    grad.addColorStop(0.55, 'rgba(24, 18, 16, 0.64)');
-    grad.addColorStop(1, 'rgba(24, 18, 16, 0)');
+    const grad = ctx.createRadialGradient(cx, cy, rPx * 0.1, cx, cy, rPx);
+    grad.addColorStop(0, 'rgba(8, 8, 10, 0.88)');
+    grad.addColorStop(0.55, 'rgba(20, 15, 14, 0.52)');
+    grad.addColorStop(1, 'rgba(20, 15, 14, 0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.arc(cx, cy, rPx, 0, Math.PI * 2);
     ctx.fill();
 
-    // Jagged cartoon scorch rays
-    ctx.strokeStyle = 'rgba(12, 10, 12, 0.72)';
-    for (let i = 0; i < 10; i++) {
+    ctx.strokeStyle = 'rgba(10, 8, 10, 0.55)';
+    for (let i = 0; i < 8; i++) {
       const a = rng.range(0, Math.PI * 2);
-      const len = rPx * rng.range(0.65, 1.25);
-      ctx.lineWidth = rng.range(2, 6);
+      const len = rPx * rng.range(0.55, 1.05);
+      ctx.lineWidth = rng.range(1.5, 3.5);
       ctx.beginPath();
       ctx.moveTo(cx, cy);
       ctx.lineTo(cx + Math.cos(a) * len, cy + Math.sin(a) * len);
@@ -279,24 +334,23 @@ export class GoreVfxSystem {
 
   stampBloodSplatter(wx: number, wz: number, radiusWorld: number, rng: SeededRng, streakDirX = 0, streakDirZ = 0): void {
     const { cx, cy } = this.worldToCanvas(wx, wz);
-    const rPx = Math.max(8, (radiusWorld / this.worldWidth) * this.decalCanvas.width);
+    const rPx = Math.max(4, (radiusWorld / this.worldWidth) * this.decalCanvas.width);
     const ctx = this.decalCtx;
 
-    ctx.fillStyle = 'rgba(148, 10, 20, 0.88)';
+    ctx.fillStyle = 'rgba(138, 8, 18, 0.88)';
     ctx.beginPath();
-    ctx.arc(cx, cy, rPx * 0.55, 0, Math.PI * 2);
+    ctx.arc(cx, cy, rPx * 0.5, 0, Math.PI * 2);
     ctx.fill();
 
-    // Organic satellite droplets
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 7; i++) {
       const ang = rng.range(0, Math.PI * 2);
-      const dist = rPx * rng.range(0.35, 1.5);
-      const bx = cx + Math.cos(ang) * dist + streakDirX * rPx * 0.7;
-      const by = cy + Math.sin(ang) * dist + streakDirZ * rPx * 0.7;
-      const dr = rPx * rng.range(0.08, 0.28);
-      ctx.fillStyle = i % 3 === 0 ? 'rgba(195, 16, 28, 0.85)' : 'rgba(125, 6, 16, 0.92)';
+      const dist = rPx * rng.range(0.3, 1.15);
+      const bx = cx + Math.cos(ang) * dist + streakDirX * rPx * 0.5;
+      const by = cy + Math.sin(ang) * dist + streakDirZ * rPx * 0.5;
+      const dr = rPx * rng.range(0.08, 0.24);
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(182, 14, 24, 0.85)' : 'rgba(115, 5, 14, 0.9)';
       ctx.beginPath();
-      ctx.ellipse(bx, by, dr * 1.4, dr * 0.8, ang, 0, Math.PI * 2);
+      ctx.ellipse(bx, by, dr * 1.35, dr * 0.75, ang, 0, Math.PI * 2);
       ctx.fill();
     }
     this.decalDirty = true;
@@ -307,8 +361,8 @@ export class GoreVfxSystem {
     const rPx = (radiusWorld / this.worldWidth) * this.decalCanvas.width;
     const ctx = this.decalCtx;
     const g = ctx.createRadialGradient(cx, cy, rPx * 0.1, cx, cy, rPx);
-    g.addColorStop(0, 'rgba(242, 236, 218, 0.65)');
-    g.addColorStop(1, 'rgba(242, 236, 218, 0)');
+    g.addColorStop(0, 'rgba(240, 232, 212, 0.58)');
+    g.addColorStop(1, 'rgba(240, 232, 212, 0)');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(cx, cy, rPx, 0, Math.PI * 2);
@@ -316,65 +370,55 @@ export class GoreVfxSystem {
     this.decalDirty = true;
   }
 
-  spawnExplosionVfx(wx: number, wz: number, intensity: number, rng: SeededRng): void {
-    this.stampScorchCrater(wx, wz, Math.min(3.4, 1.3 + intensity * 0.12), rng);
+  launchTossedMatch(x: number, z: number, dirX: number, dirZ: number): void {
+    const m = this.tossedMatch;
+    m.active = true;
+    m.x = x + dirX * 0.45;
+    m.y = 0.9;
+    m.z = z + dirZ * 0.45;
+    m.vx = dirX * 10.5;
+    m.vy = 4.5;
+    m.vz = dirZ * 10.5;
+    m.rotY = Math.atan2(dirX, dirZ);
+    m.spin = 12;
+    m.burnLife = 3.5;
+    // 0.42s arming fuse so tossing through a doorway & slamming the door actually works!
+    m.armDelay = 0.42;
+    m.culprit = 'Tactical Match Toss';
+    m.cause = 'Tossed a lit match straight into the fumes';
+    m.mesh.visible = true;
+    m.light.intensity = 7.5;
+  }
 
-    const sparkCount = Math.min(44, Math.floor(18 + intensity * 1.8));
+  spawnExplosionVfx(wx: number, wz: number, intensity: number, rng: SeededRng): void {
+    this.stampScorchCrater(wx, wz, Math.min(2.2, 1.0 + intensity * 0.08), rng);
+
+    const sparkCount = Math.min(48, Math.floor(22 + intensity * 1.8));
     for (let i = 0; i < sparkCount; i++) {
       const a = rng.range(0, Math.PI * 2);
-      const spd = rng.range(4, 16);
+      const spd = rng.range(6, 19);
       this.pushChunk({
-        active: true,
         kind: 'spark',
-        x: wx + rng.signed() * 0.3,
-        y: rng.range(0.3, 1.1),
-        z: wz + rng.signed() * 0.3,
+        x: wx + rng.signed() * 0.25,
+        y: rng.range(0.3, 1.0),
+        z: wz + rng.signed() * 0.25,
         vx: Math.cos(a) * spd,
-        vy: rng.range(3.5, 11.0),
+        vy: rng.range(2.8, 9.5),
         vz: Math.sin(a) * spd,
         rx: 0,
         ry: 0,
         rz: 0,
-        vrx: rng.signed() * 14,
-        vry: rng.signed() * 14,
-        vrz: rng.signed() * 14,
-        scale: rng.range(0.65, 1.55),
-        life: rng.range(0.45, 1.15),
-        maxLife: 1.15,
-        settled: false,
-      });
-    }
-
-    const smokeCount = Math.min(20, Math.floor(8 + intensity * 0.7));
-    for (let i = 0; i < smokeCount; i++) {
-      const a = rng.range(0, Math.PI * 2);
-      const spd = rng.range(1.2, 6.5);
-      this.pushChunk({
-        active: true,
-        kind: 'smoke',
-        x: wx + rng.signed() * 0.5,
-        y: rng.range(0.4, 1.2),
-        z: wz + rng.signed() * 0.5,
-        vx: Math.cos(a) * spd,
-        vy: rng.range(1.4, 3.8),
-        vz: Math.sin(a) * spd,
-        rx: rng.range(0, 6),
-        ry: rng.range(0, 6),
-        rz: 0,
-        vrx: rng.signed() * 2,
-        vry: rng.signed() * 2,
+        vrx: 0,
+        vry: 0,
         vrz: 0,
-        scale: rng.range(0.7, 1.8),
-        life: rng.range(0.9, 1.8),
-        maxLife: 1.8,
+        scale: rng.range(0.65, 1.45),
+        life: rng.range(0.28, 0.72),
+        maxLife: 0.72,
         settled: false,
       });
     }
   }
 
-  /**
-   * Comedic visceral gib explosion when a character catches a direct blast!
-   */
   spawnComedicGibs(
     wx: number,
     wz: number,
@@ -384,91 +428,118 @@ export class GoreVfxSystem {
     fluid: FluidSolver,
     rng: SeededRng,
   ): void {
-    this.stampBloodSplatter(wx, wz, 1.45, rng, blastDirX, blastDirZ);
-    fluid.injectCrimsonMist(wx, wz, 2.2, 1.35);
+    // Tight, localized blood burst right where the worker stood
+    this.stampBloodSplatter(wx, wz, 0.72, rng, blastDirX, blastDirZ);
+    fluid.injectCrimsonMist(wx, wz, 1.5, 1.15);
 
-    // Chunky glossy gore gibs
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 14; i++) {
       const a = rng.range(0, Math.PI * 2);
-      const spd = rng.range(3.5, 11.5);
+      const spd = rng.range(2.4, 7.5);
       this.pushChunk({
-        active: true,
         kind: 'gib',
-        x: wx + rng.signed() * 0.25,
-        y: rng.range(0.5, 1.3),
-        z: wz + rng.signed() * 0.25,
-        vx: Math.cos(a) * spd + blastDirX * 5.5,
-        vy: rng.range(4.2, 10.5),
-        vz: Math.sin(a) * spd + blastDirZ * 5.5,
+        x: wx + rng.signed() * 0.18,
+        y: rng.range(0.45, 1.15),
+        z: wz + rng.signed() * 0.18,
+        vx: Math.cos(a) * spd + blastDirX * 3.5,
+        vy: rng.range(3.6, 8.2),
+        vz: Math.sin(a) * spd + blastDirZ * 3.5,
         rx: rng.range(0, 6),
         ry: rng.range(0, 6),
         rz: rng.range(0, 6),
         vrx: rng.signed() * 14,
         vry: rng.signed() * 14,
         vrz: rng.signed() * 14,
-        scale: rng.range(0.65, 1.45),
-        life: rng.range(5.5, 9.0),
+        scale: rng.range(0.65, 1.3),
+        life: rng.range(5.0, 8.0),
+        maxLife: 8.0,
+        settled: false,
+      });
+    }
+
+    for (let i = 0; i < 6; i++) {
+      const a = rng.range(0, Math.PI * 2);
+      const spd = rng.range(2.2, 6.8);
+      this.pushChunk({
+        kind: 'bone',
+        x: wx,
+        y: rng.range(0.55, 1.25),
+        z: wz,
+        vx: Math.cos(a) * spd + blastDirX * 3.0,
+        vy: rng.range(4.5, 9.0),
+        vz: Math.sin(a) * spd + blastDirZ * 3.0,
+        rx: rng.range(0, 6),
+        ry: rng.range(0, 6),
+        rz: rng.range(0, 6),
+        vrx: rng.signed() * 15,
+        vry: rng.signed() * 15,
+        vrz: rng.signed() * 15,
+        scale: rng.range(0.8, 1.15),
+        life: rng.range(6.0, 9.0),
         maxLife: 9.0,
         settled: false,
       });
     }
 
-    // Cartoon-clean white bones/ribs popping out
-    for (let i = 0; i < 8; i++) {
-      const a = rng.range(0, Math.PI * 2);
-      const spd = rng.range(3.0, 9.5);
-      this.pushChunk({
-        active: true,
-        kind: 'bone',
-        x: wx,
-        y: rng.range(0.6, 1.4),
-        z: wz,
-        vx: Math.cos(a) * spd + blastDirX * 4.2,
-        vy: rng.range(5.5, 11.0),
-        vz: Math.sin(a) * spd + blastDirZ * 4.2,
-        rx: rng.range(0, 6),
-        ry: rng.range(0, 6),
-        rz: rng.range(0, 6),
-        vrx: rng.signed() * 16,
-        vry: rng.signed() * 16,
-        vrz: rng.signed() * 16,
-        scale: rng.range(0.85, 1.25),
-        life: rng.range(6.5, 10.0),
-        maxLife: 10.0,
-        settled: false,
-      });
+    // Launch bouncing OSHA hardhat + smoking boot!
+    for (let i = 0; i < this.iconicProps.length; i++) {
+      const d = this.iconicProps[i];
+      if (!d.active) {
+        const a = rng.range(0, Math.PI * 2);
+        const spd = rng.range(3.2, 6.8);
+        d.active = true;
+        d.x = wx;
+        d.y = 1.05;
+        d.z = wz;
+        d.vx = Math.cos(a) * spd + blastDirX * 2.5;
+        d.vy = rng.range(5.5, 9.5);
+        d.vz = Math.sin(a) * spd + blastDirZ * 2.5;
+        d.rx = rng.range(0, 3);
+        d.ry = rng.range(0, 6);
+        d.vrx = rng.signed() * 12;
+        d.vry = rng.signed() * 12;
+        d.mesh.visible = true;
+        if (i % 2 === 1) break; // launch one hardhat + one boot per victim
+      }
     }
 
-    // Launch the severed hand STILL clutching the lit match!
     if (wasHoldingLitMatch) {
-      const a = Math.atan2(blastDirZ, blastDirX) + rng.signed() * 0.6;
-      const spd = rng.range(6.5, 10.5);
-      this.severedHand.active = true;
-      this.severedHand.x = wx;
-      this.severedHand.y = 0.25;
-      this.severedHand.z = wz;
-      this.severedHand.vx = Math.cos(a) * spd;
-      this.severedHand.vz = Math.sin(a) * spd;
-      this.severedHand.rotY = a;
-      this.severedHand.spin = rng.signed() * 11;
-      this.severedHand.burnLife = 3.2;
-      this.severedHand.mesh.visible = true;
-      this.severedHand.light.intensity = 6.5;
+      const a = Math.atan2(blastDirZ, blastDirX) + rng.signed() * 0.5;
+      const spd = rng.range(4.5, 7.5);
+      const h = this.severedHand;
+      h.active = true;
+      h.x = wx;
+      h.y = 0.22;
+      h.z = wz;
+      h.vx = Math.cos(a) * spd;
+      h.vy = 2.8;
+      h.vz = Math.sin(a) * spd;
+      h.rotY = a;
+      h.spin = rng.signed() * 10;
+      h.burnLife = 1.6;
+      h.culprit = 'Your Own Severed Hand';
+      h.cause = 'A detached flaming hand skidded across the room';
+      h.mesh.visible = true;
+      h.light.intensity = 5.5;
     }
   }
 
   private pushChunk(chunk: ParticleChunk): void {
-    if (this.chunks.length > 260) {
+    if (this.chunks.length > 180) {
       this.chunks.shift();
     }
     this.chunks.push(chunk);
   }
 
-  update(dt: number, fluid: FluidSolver, rng: SeededRng): void {
+  update(
+    dt: number,
+    fluid: FluidSolver,
+    walls: readonly WallRect[],
+    doors: readonly DoorColliderSegment[],
+    rng: SeededRng,
+  ): void {
     let gibIdx = 0;
     let boneIdx = 0;
     let sparkIdx = 0;
-    let smokeIdx = 0;
 
     for (let i = this.chunks.length - 1; i >= 0; i--) {
       const c = this.chunks[i];
@@ -478,16 +549,10 @@ export class GoreVfxSystem {
         continue;
       }
 
-      if (c.kind === 'smoke') {
-        const probe = fluid.probe(c.x, c.z);
-        c.vx += (probe.vx * 0.8 - c.vx) * Math.min(1, dt * 3);
-        c.vz += (probe.vz * 0.8 - c.vz) * Math.min(1, dt * 3);
-        c.x += c.vx * dt;
-        c.y += c.vy * dt * 0.5;
-        c.z += c.vz * dt;
-        c.scale += dt * 0.85;
-      } else if (!c.settled) {
-        c.vy -= 21 * dt;
+      if (!c.settled) {
+        c.vy -= 22 * dt;
+        const prevX = c.x;
+        const prevZ = c.z;
         c.x += c.vx * dt;
         c.y += c.vy * dt;
         c.z += c.vz * dt;
@@ -495,17 +560,31 @@ export class GoreVfxSystem {
         c.ry += c.vry * dt;
         c.rz += c.vrz * dt;
 
-        // Bounce off floor and paint blood smears on gib landing!
-        if (c.y < 0.1) {
-          c.y = 0.1;
-          if (Math.abs(c.vy) > 2.2) {
-            c.vy = Math.abs(c.vy) * 0.36;
-            c.vx *= 0.62;
-            c.vz *= 0.62;
-            c.vrx *= 0.6;
-            c.vry *= 0.6;
+        // STRICT wall & closed-door collision so gibs/blood NEVER bleed into next room!
+        const pos = { x: c.x, z: c.z };
+        const hitWall = resolveCircleWorldCollision(pos, 0.14, walls, doors);
+        if (hitWall) {
+          const pushX = pos.x - c.x;
+          const pushZ = pos.z - c.z;
+          c.x = pos.x;
+          c.z = pos.z;
+          if (Math.abs(pushX) > Math.abs(pushZ)) c.vx = -c.vx * 0.35;
+          else c.vz = -c.vz * 0.35;
+          if (c.kind === 'gib' && Math.hypot(c.x - prevX, c.z - prevZ) > 0.01) {
+            this.stampBloodSplatter(c.x, c.z, 0.22, rng);
+          }
+        }
+
+        if (c.y < 0.09) {
+          c.y = 0.09;
+          if (Math.abs(c.vy) > 2.4) {
+            c.vy = Math.abs(c.vy) * 0.32;
+            c.vx *= 0.56;
+            c.vz *= 0.56;
+            c.vrx *= 0.55;
+            c.vry *= 0.55;
             if (c.kind === 'gib') {
-              this.stampBloodSplatter(c.x, c.z, 0.38, rng, c.vx * 0.08, c.vz * 0.08);
+              this.stampBloodSplatter(c.x, c.z, 0.2, rng, c.vx * 0.05, c.vz * 0.05);
             }
           } else {
             c.settled = true;
@@ -514,24 +593,20 @@ export class GoreVfxSystem {
             c.vz = 0;
           }
         }
-
-        // Clamp within room bounds
-        const maxX = this.worldWidth * 0.5 - 0.5;
-        const maxZ = this.worldDepth * 0.5 - 0.5;
-        if (Math.abs(c.x) > maxX) {
-          c.x = Math.sign(c.x) * maxX;
-          c.vx *= -0.5;
-        }
-        if (Math.abs(c.z) > maxZ) {
-          c.z = Math.sign(c.z) * maxZ;
-          c.vz *= -0.5;
-        }
       }
 
-      const fade = c.kind === 'smoke' || c.kind === 'spark' ? Math.min(1, c.life / (c.maxLife * 0.45)) : Math.min(1, c.life);
+      const fade = c.kind === 'spark' ? Math.min(1, c.life / (c.maxLife * 0.5)) : Math.min(1, c.life);
       this.dummy.position.set(c.x, c.y, c.z);
-      this.dummy.rotation.set(c.rx, c.ry, c.rz);
-      this.dummy.scale.setScalar(Math.max(0.001, c.scale * fade));
+
+      if (c.kind === 'spark') {
+        this.lookTarget.set(c.x + c.vx, c.y + c.vy, c.z + c.vz);
+        this.dummy.lookAt(this.lookTarget);
+        const spdStretch = Math.min(2.4, 0.6 + Math.hypot(c.vx, c.vy, c.vz) * 0.1);
+        this.dummy.scale.set(fade, fade, fade * spdStretch * c.scale);
+      } else {
+        this.dummy.rotation.set(c.rx, c.ry, c.rz);
+        this.dummy.scale.setScalar(Math.max(0.001, c.scale * fade));
+      }
       this.dummy.updateMatrix();
 
       if (c.kind === 'gib' && gibIdx < this.maxGibs) {
@@ -540,65 +615,153 @@ export class GoreVfxSystem {
         this.boneInst.setMatrixAt(boneIdx++, this.dummy.matrix);
       } else if (c.kind === 'spark' && sparkIdx < this.maxSparks) {
         this.sparkInst.setMatrixAt(sparkIdx++, this.dummy.matrix);
-      } else if (c.kind === 'smoke' && smokeIdx < this.maxSmoke) {
-        this.smokeInst.setMatrixAt(smokeIdx++, this.dummy.matrix);
       }
     }
 
-    // Zero out unused instance slots
     this.dummy.scale.set(0, 0, 0);
     this.dummy.updateMatrix();
     for (let i = gibIdx; i < this.maxGibs; i++) this.gibInst.setMatrixAt(i, this.dummy.matrix);
     for (let i = boneIdx; i < this.maxBones; i++) this.boneInst.setMatrixAt(i, this.dummy.matrix);
     for (let i = sparkIdx; i < this.maxSparks; i++) this.sparkInst.setMatrixAt(i, this.dummy.matrix);
-    for (let i = smokeIdx; i < this.maxSmoke; i++) this.smokeInst.setMatrixAt(i, this.dummy.matrix);
 
     this.gibInst.instanceMatrix.needsUpdate = true;
     this.boneInst.instanceMatrix.needsUpdate = true;
     this.sparkInst.instanceMatrix.needsUpdate = true;
-    this.smokeInst.instanceMatrix.needsUpdate = true;
-    this.activeChunkCount = gibIdx + boneIdx + sparkIdx + smokeIdx;
+    this.activeChunkCount = gibIdx + boneIdx + sparkIdx;
 
-    // Update Severed Flaming Hand skidding across floor & potentially igniting another puddle!
-    if (this.severedHand.active) {
-      const h = this.severedHand;
-      h.burnLife -= dt;
-      h.vx *= Math.exp(-dt * 2.1);
-      h.vz *= Math.exp(-dt * 2.1);
-      h.x = THREE.MathUtils.clamp(h.x + h.vx * dt, -this.worldWidth * 0.46, this.worldWidth * 0.46);
-      h.z = THREE.MathUtils.clamp(h.z + h.vz * dt, -this.worldDepth * 0.46, this.worldDepth * 0.46);
-      h.rotY += h.spin * dt;
-      h.spin *= Math.exp(-dt * 2.4);
+    this.updateFlamingProp(this.severedHand, dt, fluid, walls, doors, rng, true);
+    this.updateFlamingProp(this.tossedMatch, dt, fluid, walls, doors, rng, false);
 
-      if (Math.hypot(h.vx, h.vz) > 1.2 && rng.next() < 0.35) {
-        this.stampBloodSplatter(h.x, h.z, 0.25, rng);
+    // Update bouncing hardhats & smoking boots with strict wall collision
+    for (const d of this.iconicProps) {
+      if (!d.active) continue;
+      d.vy -= 21 * dt;
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      d.z += d.vz * dt;
+      d.rx += d.vrx * dt;
+      d.ry += d.vry * dt;
+
+      const pos = { x: d.x, z: d.z };
+      if (resolveCircleWorldCollision(pos, 0.24, walls, doors)) {
+        const pushX = pos.x - d.x;
+        const pushZ = pos.z - d.z;
+        d.x = pos.x;
+        d.z = pos.z;
+        if (Math.abs(pushX) > Math.abs(pushZ)) d.vx = -d.vx * 0.45;
+        else d.vz = -d.vz * 0.45;
       }
 
-      h.mesh.position.set(h.x, h.y, h.z);
-      h.mesh.rotation.y = h.rotY;
-
-      if (h.burnLife > 0) {
-        h.light.intensity = 5.0 + Math.sin(h.burnLife * 32) * 1.4;
-        fluid.injectHeat(
-          h.x,
-          h.z,
-          0.65,
-          1.35,
-          'Your Own Severed Hand',
-          'A detached flaming hand skidded directly into another gasoline puddle',
-        );
-      } else {
-        h.light.intensity = 0;
-        if (h.burnLife < -4) {
-          h.active = false;
-          h.mesh.visible = false;
+      if (d.y < 0.14) {
+        d.y = 0.14;
+        if (Math.abs(d.vy) > 1.8) {
+          d.vy = Math.abs(d.vy) * 0.42;
+          d.vx *= 0.68;
+          d.vz *= 0.68;
+          d.vrx *= 0.6;
+          d.vry *= 0.6;
+        } else {
+          d.vy = 0;
+          d.vx *= 0.85;
+          d.vz *= 0.85;
+          d.vrx *= 0.8;
+          d.vry *= 0.8;
         }
       }
+
+      d.mesh.position.set(d.x, d.y, d.z);
+      d.mesh.rotation.set(d.rx, d.ry, 0);
     }
 
+    // Throttle GPU decal upload to max 15Hz to eliminate explosion frame hitches
     if (this.decalDirty) {
-      this.decalTexture.needsUpdate = true;
-      this.decalDirty = false;
+      this.decalUploadTimer -= dt;
+      if (this.decalUploadTimer <= 0) {
+        this.decalTexture.needsUpdate = true;
+        this.decalDirty = false;
+        this.decalUploadTimer = 0.065;
+      }
+    }
+  }
+
+  private updateFlamingProp(
+    p: FlamingProp,
+    dt: number,
+    fluid: FluidSolver,
+    walls: readonly WallRect[],
+    doors: readonly DoorColliderSegment[],
+    rng: SeededRng,
+    bleeds: boolean,
+  ): void {
+    if (!p.active) return;
+
+    p.burnLife -= dt;
+    p.vy -= 18 * dt;
+    p.vx *= Math.exp(-dt * 2.2);
+    p.vz *= Math.exp(-dt * 2.2);
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.z += p.vz * dt;
+
+    if (p.y < 0.14) {
+      p.y = 0.14;
+      p.vy = Math.abs(p.vy) * 0.25;
+      p.vx *= 0.82;
+      p.vz *= 0.82;
+    }
+
+    const pos = { x: p.x, z: p.z };
+    if (resolveCircleWorldCollision(pos, 0.18, walls, doors)) {
+      const pushX = pos.x - p.x;
+      const pushZ = pos.z - p.z;
+      p.x = pos.x;
+      p.z = pos.z;
+      if (Math.abs(pushX) > Math.abs(pushZ)) p.vx = -p.vx * 0.4;
+      else p.vz = -p.vz * 0.4;
+    }
+
+    p.rotY += p.spin * dt;
+    p.spin *= Math.exp(-dt * 2.5);
+
+    if (bleeds && Math.hypot(p.vx, p.vz) > 1.4 && rng.next() < 0.25) {
+      this.stampBloodSplatter(p.x, p.z, 0.14, rng);
+    }
+
+    p.mesh.position.set(p.x, p.y, p.z);
+    p.mesh.rotation.y = p.rotY;
+
+    if (p.armDelay > 0) {
+      p.armDelay = Math.max(0, p.armDelay - dt);
+    }
+
+    if (p.burnLife > 0) {
+      p.light.intensity = 5.5 + Math.sin(p.burnLife * 30) * 1.2;
+      if (p.armDelay <= 0) {
+        const probe = fluid.probe(p.x, p.z);
+        if (probe.inFlammableWindow) {
+          fluid.injectHeat(p.x, p.z, 0.55, 1.8, p.culprit, p.cause);
+          p.burnLife = 0;
+        }
+      }
+    } else {
+      p.light.intensity = 0;
+      if (p.burnLife < -2.5) {
+        p.active = false;
+        p.mesh.visible = false;
+      }
+    }
+  }
+
+  setPrewarmVisibility(visible: boolean): void {
+    for (const p of [this.severedHand, this.tossedMatch]) {
+      p.mesh.visible = visible;
+      if (visible) p.mesh.scale.setScalar(0.001);
+      else p.mesh.scale.setScalar(1);
+    }
+    for (const d of this.iconicProps) {
+      d.mesh.visible = visible;
+      if (visible) d.mesh.scale.setScalar(0.001);
+      else d.mesh.scale.setScalar(1);
     }
   }
 

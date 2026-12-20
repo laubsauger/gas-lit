@@ -1,6 +1,6 @@
 import type { SeededRng } from '../core/rng';
 import type { FloorplanDef, WallRect } from '../core/types';
-import type { DoorColliderSegment } from '../level/collision';
+import { hasLineOfSight, type DoorColliderSegment } from '../level/collision';
 import type { FluidSolver } from '../sim/fluid-solver';
 import type { HazardSystem } from '../sim/hazards';
 import { WorkerCharacter } from './character';
@@ -10,9 +10,8 @@ const BOT_SUITS = [0x3b82f6, 0xec4899, 0x10b981] as const;
 const BOT_HATS = [0xfef08a, 0xf97316, 0xa855f7] as const;
 
 /**
- * Chaotic Jackbox-style Party Coworkers for Party Chaos mode:
- *  - Huddle around whoever has a lit flame, panic-sprint away from rich vapor,
- *    accidentally slap doors/fans, and occasionally strike their own emergency match!
+ * Clumsy OSHA Coworker NPCs — present in BOTH Solo (expendable collateral comedy &
+ * room-discovery coworkers!) and Party Chaos mode!
  */
 export class PartyCoworker {
   readonly character: WorkerCharacter;
@@ -20,8 +19,9 @@ export class PartyCoworker {
   private decisionTimer = 0;
   private goalX = 0;
   private goalZ = 0;
-  private interactCooldown = 0;
-  private panicStrikeCooldown = 4;
+  private interactCooldown = 2.5;
+  private panicStrikeCooldown = 6;
+  private active = false;
 
   constructor(index: number) {
     this.character = new WorkerCharacter({
@@ -35,10 +35,11 @@ export class PartyCoworker {
   spawn(x: number, z: number, startLit: boolean): void {
     this.matchesLeft = 2;
     this.decisionTimer = 0;
-    this.interactCooldown = 1.5;
-    this.panicStrikeCooldown = 5;
+    this.interactCooldown = 2.5;
+    this.panicStrikeCooldown = 6;
     this.goalX = x;
     this.goalZ = z;
+    this.active = false;
     this.character.spawnAt(x, z, startLit, 14);
   }
 
@@ -64,54 +65,59 @@ export class PartyCoworker {
     this.panicStrikeCooldown = Math.max(0, this.panicStrikeCooldown - dt);
 
     const probe = fluid.probe(this.character.x, this.character.z);
+    const seesPlayer = hasLineOfSight(this.character.x, this.character.z, playerX, playerZ, walls, doors);
+    if (seesPlayer) {
+      this.active = true;
+    }
 
     if (this.decisionTimer <= 0) {
-      this.decisionTimer = rng.range(0.55, 1.35);
+      this.decisionTimer = rng.range(0.65, 1.45);
 
-      const distToPlayer = Math.hypot(playerX - this.character.x, playerZ - this.character.z);
-      if (probe.lelRatio > 0.55) {
-        // Dodge away from dense gas gradient!
-        this.goalX = this.character.x - probe.gradX * 14 + rng.signed() * 1.5;
-        this.goalZ = this.character.z - probe.gradZ * 14 + rng.signed() * 1.5;
-      } else if (playerFlameLit && !this.character.flame.lit && distToPlayer > 3.2) {
-        // Huddle near the player's light!
-        this.goalX = playerX + rng.signed() * 1.4;
-        this.goalZ = playerZ + rng.signed() * 1.4;
+      if (!this.active) {
+        // Nervous pacing inside their own room until discovered (won't randomly self-detonate offscreen!)
+        this.goalX = this.character.x + rng.signed() * 1.4;
+        this.goalZ = this.character.z + rng.signed() * 1.4;
+      } else if (probe.lelRatio > 0.55) {
+        this.goalX = this.character.x - probe.gradX * 14 + rng.signed() * 1.2;
+        this.goalZ = this.character.z - probe.gradZ * 14 + rng.signed() * 1.2;
+      } else if (playerFlameLit && !this.character.flame.lit) {
+        const distToPlayer = Math.hypot(playerX - this.character.x, playerZ - this.character.z);
+        if (distToPlayer > 2.2) {
+          this.goalX = playerX + rng.signed() * 1.2;
+          this.goalZ = playerZ + rng.signed() * 1.2;
+        }
       } else {
-        // Progress clumsily toward the exit
         const toExitX = plan.exit.x - this.character.x;
         const toExitZ = plan.exit.z - this.character.z;
         const d = Math.max(0.1, Math.hypot(toExitX, toExitZ));
-        this.goalX = this.character.x + (toExitX / d) * 3.6 + rng.signed() * 2.1;
-        this.goalZ = this.character.z + (toExitZ / d) * 3.6 + rng.signed() * 2.1;
+        this.goalX = this.character.x + (toExitX / d) * 3.2 + rng.signed() * 1.8;
+        this.goalZ = this.character.z + (toExitZ / d) * 3.2 + rng.signed() * 1.8;
       }
     }
 
-    // Panic-strike an emergency match if stranded in the dark far from player light!
-    if (!this.character.flame.lit && !playerFlameLit && this.matchesLeft > 0 && this.panicStrikeCooldown <= 0) {
-      if (probe.lelRatio < 0.72 || rng.next() < 0.15) {
+    // Only panic-strike a match if discovered & stranded in the dark
+    if (this.active && !this.character.flame.lit && !playerFlameLit && this.matchesLeft > 0 && this.panicStrikeCooldown <= 0) {
+      if (probe.lelRatio < 0.7 || rng.next() < 0.14) {
         this.matchesLeft--;
         this.character.flame.strike(12);
-        this.panicStrikeCooldown = 7;
+        this.panicStrikeCooldown = 8;
       }
     }
 
-    // Occasionally slap nearby doors/fans
-    if (this.interactCooldown <= 0) {
-      const acted = hazards.tryInteract(this.character.x, this.character.z, 1.35);
+    if (this.active && this.interactCooldown <= 0) {
+      const acted = hazards.tryInteract(this.character.x, this.character.z, 1.25, walls, fluid);
       if (acted) {
         this.character.triggerSlap();
-        this.interactCooldown = rng.range(3.5, 6.5);
+        this.interactCooldown = rng.range(4.5, 7.5);
       }
     }
 
     const dx = this.goalX - this.character.x;
     const dz = this.goalZ - this.character.z;
     const dist = Math.hypot(dx, dz);
-    const moveX = dist > 0.35 ? (dx / dist) * 0.76 : 0;
-    const moveZ = dist > 0.35 ? (dz / dist) * 0.76 : 0;
+    const moveX = dist > 0.35 ? (dx / dist) * 0.68 : 0;
+    const moveZ = dist > 0.35 ? (dz / dist) * 0.68 : 0;
 
-    // Aim arm away from thickest gas (or clumsily flail)
     const aimX = this.character.x + (dx - probe.gradX * 4);
     const aimZ = this.character.z + (dz - probe.gradZ * 4);
 
@@ -123,6 +129,7 @@ export class PartyCoworker {
       aimX,
       aimZ,
       probe.lelRatio > 0.5,
+      false,
       walls,
       doors,
       fluid,

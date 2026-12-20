@@ -54,14 +54,13 @@ export class HudController {
           <div class="lel-meter">
             <div class="meter-header">
               <span>GAS LEL</span>
-              <span class="lel-value" data-el="lel-val">0%</span>
+              <span class="lel-value" data-el="lel-val">0% CLEAR</span>
             </div>
             <div class="meter-track"><div class="meter-fill" data-el="lel-fill"></div></div>
           </div>
-          <div class="timer-box" data-el="timer">75.0</div>
+          <div class="timer-box" data-el="timer">80.0</div>
           <div data-el="crew-badge" style="font-family:var(--font-mono);font-size:12px;font-weight:700;color:var(--safe);display:none;"></div>
           <button class="icon-btn" data-el="mute-btn" title="Toggle Audio (M)">SFX ON</button>
-          <button class="icon-btn" data-el="mop-btn" title="Mop Crime Scene">MOP</button>
           <button class="icon-btn" data-el="retry-btn" title="Instant Restart (R)">RETRY</button>
         </div>
       </div>
@@ -78,24 +77,23 @@ export class HudController {
             <div class="match-pips" data-el="match-pips"></div>
           </div>
           <div class="burn-bar-wrap">
-            <div class="meter-header"><span>FLAME</span></div>
-            <div class="meter-track"><div class="meter-fill warn" data-el="burn-fill"></div></div>
-          </div>
-          <div class="burn-bar-wrap">
             <div class="meter-header"><span>SNIFF [SPACE]</span></div>
             <div class="meter-track"><div class="meter-fill" data-el="scan-fill"></div></div>
           </div>
         </div>
 
-        <div class="hud-cluster controls-strip">
-          <span><kbd>WASD</kbd> Move</span>
-          <span><kbd>Mouse</kbd> Aim / Flick to Fan Gas</span>
-          <span><kbd>LMB</kbd> Door / Fan / Valve / Shove</span>
-          <span><kbd>RMB</kbd> Shield Flame</span>
-          <span><kbd>Space</kbd> Sniff Scan</span>
-          <span><kbd>E</kbd> Strike Match</span>
-          <span><kbd>R</kbd> Retry</span>
-        </div>
+        <button class="icon-btn" data-el="help-btn" title="Show Controls">CONTROLS [?]</button>
+      </div>
+
+      <div class="controls-popover" data-el="controls-pop">
+        <div><kbd>WASD</kbd> Move (<kbd>Shift</kbd> Creep)</div>
+        <div><kbd>Mouse</kbd> Aim &amp; Whip to Fan Air</div>
+        <div><kbd>LMB</kbd> Door / Exhaust Fan / Valve / Shove</div>
+        <div><kbd>Space</kbd> Sniff Gas (open rooms only)</div>
+        <div><kbd>E</kbd> Snuff / Strike Match</div>
+        <div><kbd>RMB</kbd> Hold to Cup &amp; Shield Flame</div>
+        <div><kbd>Q</kbd> Toss Lit Match (0.4s fuse)</div>
+        <div><kbd>R</kbd> Instant Retry · <kbd>M</kbd> Mute</div>
       </div>
 
       <div data-el="overlay"></div>
@@ -107,7 +105,7 @@ export class HudController {
     this.lelValEl = this.root.querySelector('[data-el="lel-val"]');
     this.lelFillEl = this.root.querySelector('[data-el="lel-fill"]');
     this.matchPipsEl = this.root.querySelector('[data-el="match-pips"]');
-    this.burnFillEl = this.root.querySelector('[data-el="burn-fill"]');
+    this.burnFillEl = null;
     this.scanFillEl = this.root.querySelector('[data-el="scan-fill"]');
     this.hintEl = this.root.querySelector('[data-el="hint"]');
     this.bannerEl = this.root.querySelector('[data-el="banner"]');
@@ -115,8 +113,12 @@ export class HudController {
     this.crewBadgeEl = this.root.querySelector('[data-el="crew-badge"]');
     this.overlayEl = this.root.querySelector('[data-el="overlay"]');
 
+    const pop = this.root.querySelector('[data-el="controls-pop"]');
+    this.root.querySelector('[data-el="help-btn"]')?.addEventListener('click', () => {
+      pop?.classList.toggle('open');
+    });
+
     this.muteBtnEl?.addEventListener('click', () => this.cb.onToggleMute());
-    this.root.querySelector('[data-el="mop-btn"]')?.addEventListener('click', () => this.cb.onCleanFloor());
     this.root.querySelector('[data-el="retry-btn"]')?.addEventListener('click', () => this.cb.onRetry());
   }
 
@@ -130,11 +132,12 @@ export class HudController {
     }
 
     if (this.lelValEl && this.lelFillEl) {
-      const pct = Math.min(199, Math.round(s.lelPercent));
-      this.lelValEl.textContent = `${pct}%`;
-      this.lelFillEl.style.width = `${Math.min(100, pct)}%`;
-      this.lelFillEl.classList.toggle('warn', pct >= 45 && pct < 82);
-      this.lelFillEl.classList.toggle('critical', pct >= 82);
+      const pct = Math.min(100, Math.max(0, Math.round(s.lelPercent)));
+      const tag = pct >= 85 ? 'IGNITE!' : pct >= 40 ? 'FUMES' : 'CLEAR';
+      this.lelValEl.textContent = `${pct}% ${tag}`;
+      this.lelFillEl.style.width = `${pct}%`;
+      this.lelFillEl.classList.toggle('warn', pct >= 40 && pct < 85);
+      this.lelFillEl.classList.toggle('critical', pct >= 85);
     }
 
     if (this.burnFillEl) {

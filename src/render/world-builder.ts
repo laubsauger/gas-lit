@@ -13,11 +13,12 @@ interface FanVisual {
   blades: THREE.Group;
   ledMat: MeshStandardNodeMaterial;
   switchLedMat: MeshStandardNodeMaterial;
+  cableMat: MeshStandardNodeMaterial;
 }
 
 interface ValveVisual {
   wheel: THREE.Mesh;
-  steamMesh: THREE.Mesh;
+  hissRing: THREE.Mesh;
 }
 
 interface BoilerVisual {
@@ -45,6 +46,7 @@ export class WorldBuilder {
   private propaneVisuals: PropaneVisual[] = [];
   private exitBeaconGroup: THREE.Group | null = null;
   private exitLight: THREE.PointLight | null = null;
+  private interactRing: THREE.Mesh | null = null;
   private ownedMaterials: THREE.Material[] = [];
   private ownedGeometries: THREE.BufferGeometry[] = [];
 
@@ -213,7 +215,25 @@ export class WorldBuilder {
       swGroup.add(swLed);
       this.levelGroup.add(swGroup);
 
-      this.fanVisuals.push({ blades, ledMat, switchLedMat });
+      // Sleek dark armored floor conduit linking switch to fan (no loud red stripe across the floor!)
+      const cdx = f.def.x - f.def.switchX;
+      const cdz = f.def.z - f.def.switchZ;
+      const cLen = Math.hypot(cdx, cdz);
+      const cableMat = this.trackMat(
+        new MeshStandardNodeMaterial({
+          color: 0x262b34,
+          emissive: 0x164a32,
+          emissiveIntensity: 0.2,
+          roughness: 0.5,
+          metalness: 0.55,
+        }),
+      );
+      const cable = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.11, 0.035, cLen)), cableMat);
+      cable.position.set((f.def.x + f.def.switchX) * 0.5, 0.02, (f.def.z + f.def.switchZ) * 0.5);
+      cable.rotation.y = Math.atan2(cdx, cdz);
+      this.levelGroup.add(cable);
+
+      this.fanVisuals.push({ blades, ledMat, switchLedMat, cableMat });
     }
 
     // 6. Linked Air Ducts (intake & exhaust floor grilles connected by overhead brass duct)
@@ -239,7 +259,7 @@ export class WorldBuilder {
       this.levelGroup.add(pipe);
     }
 
-    // 7. Hissing Pipe Leaks + Red Shutoff Valves
+    // 7. Hissing Pipe Leaks + Red Shutoff Valves (linked by brass floor pipe; no goofy green cone!)
     for (const l of hazards.leaks) {
       const pipeGeo = this.trackGeo(new THREE.CylinderGeometry(0.15, 0.15, 1.3, 12));
       const pipe = new THREE.Mesh(pipeGeo, this.mats.pipeBrass);
@@ -247,25 +267,36 @@ export class WorldBuilder {
       pipe.castShadow = true;
       this.levelGroup.add(pipe);
 
-      // Visible pulsing vapor jet cone at leak crack
-      const steamMat = this.trackMat(
+      // Subtle crisp translucent pressure puff ring at leak nozzle
+      const hissMat = this.trackMat(
         new MeshStandardNodeMaterial({
-          color: 0xc2f261,
-          emissive: 0x76b82a,
-          emissiveIntensity: 0.7,
+          color: 0xdbeafe,
+          emissive: 0x94a3b8,
+          emissiveIntensity: 0.4,
           transparent: true,
-          opacity: 0.42,
-          roughness: 0.8,
+          opacity: 0.24,
+          roughness: 0.5,
+          depthWrite: false,
         }),
       );
-      const steamGeo = this.trackGeo(new THREE.ConeGeometry(0.32, 1.15, 10));
-      const steamMesh = new THREE.Mesh(steamGeo, steamMat);
-      steamMesh.position.set(l.def.x + l.def.dirX * 0.48, 0.82, l.def.z + l.def.dirZ * 0.48);
-      steamMesh.rotation.z = -Math.PI * 0.5;
-      steamMesh.rotation.y = -Math.atan2(l.def.dirZ, l.def.dirX);
-      this.levelGroup.add(steamMesh);
+      const hissRing = new THREE.Mesh(this.trackGeo(new THREE.RingGeometry(0.1, 0.28, 16)), hissMat);
+      hissRing.rotation.x = -Math.PI * 0.5;
+      hissRing.position.set(l.def.x + l.def.dirX * 0.35, 0.55, l.def.z + l.def.dirZ * 0.35);
+      this.levelGroup.add(hissRing);
 
-      // Shutoff valve post + red crank wheel
+      // Floor pipe visually connecting leak to its shutoff valve
+      const vdx = l.def.valveX - l.def.x;
+      const vdz = l.def.valveZ - l.def.z;
+      const vLen = Math.hypot(vdx, vdz);
+      const linkPipe = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(0.06, 0.06, vLen, 8)),
+        this.mats.pipeBrass,
+      );
+      linkPipe.position.set((l.def.x + l.def.valveX) * 0.5, 0.07, (l.def.z + l.def.valveZ) * 0.5);
+      linkPipe.rotation.x = Math.PI * 0.5;
+      linkPipe.rotation.z = -Math.atan2(vdx, vdz);
+      this.levelGroup.add(linkPipe);
+
       const vPost = new THREE.Mesh(
         this.trackGeo(new THREE.CylinderGeometry(0.11, 0.14, 1.0, 10)),
         this.mats.pipeBrass,
@@ -275,7 +306,7 @@ export class WorldBuilder {
       this.levelGroup.add(vPost);
 
       const wheel = new THREE.Mesh(
-        this.trackGeo(new THREE.TorusGeometry(0.28, 0.065, 8, 16)),
+        this.trackGeo(new THREE.TorusGeometry(0.3, 0.07, 8, 16)),
         this.mats.valveRed,
       );
       wheel.rotation.x = Math.PI * 0.5;
@@ -283,7 +314,7 @@ export class WorldBuilder {
       wheel.castShadow = true;
       this.levelGroup.add(wheel);
 
-      this.valveVisuals.push({ wheel, steamMesh });
+      this.valveVisuals.push({ wheel, hissRing });
     }
 
     // 8. Burping Boilers with Pressure Gauge Needle
@@ -426,6 +457,25 @@ export class WorldBuilder {
     for (const prop of plan.props) {
       this.addProp(prop.kind, prop.x, prop.z, prop.rotY ?? 0);
     }
+
+    // 13. Pulsing floor ring highlighting the nearest interactable (door, fan switch, gas valve)
+    const ringMat = this.trackMat(
+      new MeshStandardNodeMaterial({
+        color: 0xf4b91a,
+        emissive: 0xf4b91a,
+        emissiveIntensity: 2.2,
+        transparent: true,
+        opacity: 0.8,
+        roughness: 0.2,
+        depthWrite: false,
+      }),
+    );
+    const interactRing = new THREE.Mesh(this.trackGeo(new THREE.RingGeometry(0.55, 0.72, 24)), ringMat);
+    interactRing.rotation.x = -Math.PI * 0.5;
+    interactRing.position.y = 0.06;
+    interactRing.visible = false;
+    this.interactRing = interactRing;
+    this.levelGroup.add(interactRing);
   }
 
   private addProp(kind: string, x: number, z: number, rotY: number): void {
@@ -465,16 +515,39 @@ export class WorldBuilder {
         }
       }
     } else if (kind === 'shelf') {
-      const frame = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.0, 1.9, 0.55)), this.mats.darkMetal);
-      frame.position.y = 0.95;
-      frame.castShadow = true;
-      frame.receiveShadow = true;
-      g.add(frame);
+      // Authored open multi-tier industrial rack with corner posts & stocked crates
+      const postGeo = this.trackGeo(new THREE.BoxGeometry(0.08, 1.9, 0.08));
+      for (const px of [-0.95, 0.95]) {
+        for (const pz of [-0.24, 0.24]) {
+          const post = new THREE.Mesh(postGeo, this.mats.darkMetal);
+          post.position.set(px, 0.95, pz);
+          post.castShadow = true;
+          g.add(post);
+        }
+      }
+      const deckGeo = this.trackGeo(new THREE.BoxGeometry(1.98, 0.06, 0.54));
+      for (const py of [0.35, 1.05, 1.75]) {
+        const deck = new THREE.Mesh(deckGeo, this.mats.darkMetal);
+        deck.position.y = py;
+        deck.receiveShadow = true;
+        g.add(deck);
+      }
+      const miniCrate = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.46, 0.38, 0.38)), this.mats.crateWood);
+      miniCrate.position.set(-0.42, 1.27, 0);
+      miniCrate.castShadow = true;
+      g.add(miniCrate);
+      const miniCan = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 0.34, 10)), this.mats.barrelBlue);
+      miniCan.position.set(0.45, 1.25, 0);
+      miniCan.castShadow = true;
+      g.add(miniCan);
     } else if (kind === 'toolbox') {
-      const box = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.55, 0.32, 0.3)), this.mats.valveRed);
-      box.position.y = 1.15;
+      const box = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.54, 0.28, 0.28)), this.mats.valveRed);
+      box.position.y = 1.13;
       box.castShadow = true;
       g.add(box);
+      const handle = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 0.05, 0.05)), this.mats.darkMetal);
+      handle.position.y = 1.3;
+      g.add(handle);
     } else if (kind === 'cone') {
       const cone = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.24, 0.65, 12)), this.mats.coneOrange);
       cone.position.y = 0.33;
@@ -485,7 +558,7 @@ export class WorldBuilder {
     this.levelGroup.add(g);
   }
 
-  sync(hazards: HazardSystem, elapsed: number): void {
+  sync(hazards: HazardSystem, elapsed: number, highlightPos?: { x: number; z: number } | null): void {
     // Doors
     for (let i = 0; i < hazards.doors.length; i++) {
       const d = hazards.doors[i];
@@ -502,7 +575,7 @@ export class WorldBuilder {
       }
     }
 
-    // Fans
+    // Fans (real curling airflow lines in AirflowLinesSystem visualize wind organically!)
     for (let i = 0; i < hazards.fans.length; i++) {
       const f = hazards.fans[i];
       const v = this.fanVisuals[i];
@@ -513,19 +586,33 @@ export class WorldBuilder {
       v.ledMat.emissive.setHex(col);
       v.switchLedMat.color.setHex(col);
       v.switchLedMat.emissive.setHex(col);
+      v.cableMat.emissive.setHex(f.on ? 0x26d977 : 0x0b0d12);
+      v.cableMat.emissiveIntensity = f.on ? 0.55 : 0.0;
     }
 
-    // Pipe valves & steam jets
+    // Pipe valves & subtle hiss pulse
     for (let i = 0; i < hazards.leaks.length; i++) {
       const l = hazards.leaks[i];
       const v = this.valveVisuals[i];
       if (!v) continue;
       const sealed = l.shutoffRemainingSec > 0;
       v.wheel.material = sealed ? this.mats.valveGreen : this.mats.valveRed;
-      v.steamMesh.visible = !sealed;
+      v.hissRing.visible = !sealed;
       if (!sealed) {
-        const pulse = 0.85 + Math.sin(elapsed * 22 + i) * 0.22;
-        v.steamMesh.scale.set(pulse, pulse, pulse);
+        const pulse = 0.6 + ((elapsed * 3.2 + i * 0.4) % 1) * 1.1;
+        v.hissRing.scale.setScalar(pulse);
+      }
+    }
+
+    // Pulsing floor highlight ring on active interactable
+    if (this.interactRing) {
+      if (highlightPos) {
+        this.interactRing.visible = true;
+        this.interactRing.position.set(highlightPos.x, 0.06, highlightPos.z);
+        const s = 1 + Math.sin(elapsed * 7) * 0.1;
+        this.interactRing.scale.setScalar(s);
+      } else {
+        this.interactRing.visible = false;
       }
     }
 
@@ -589,6 +676,7 @@ export class WorldBuilder {
     this.propaneVisuals = [];
     this.exitBeaconGroup = null;
     this.exitLight = null;
+    this.interactRing = null;
   }
 
   dispose(): void {

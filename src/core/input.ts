@@ -14,8 +14,10 @@ export interface InputSnapshot {
   leftPressed: boolean;
   rightDown: boolean;
   rightReleased: boolean;
+  creeping: boolean;
   scanPressed: boolean;
   strikePressed: boolean;
+  tossPressed: boolean;
   retryPressed: boolean;
   mutePressed: boolean;
   pausePressed: boolean;
@@ -42,6 +44,7 @@ export class InputController {
   private rightReleased = false;
   private scanPressed = false;
   private strikePressed = false;
+  private tossPressed = false;
   private retryPressed = false;
   private mutePressed = false;
   private pausePressed = false;
@@ -84,6 +87,7 @@ export class InputController {
     if (!e.repeat) {
       if (code === 'Space') this.scanPressed = true;
       if (code === 'KeyE' || code === 'KeyF') this.strikePressed = true;
+      if (code === 'KeyQ') this.tossPressed = true;
       if (code === 'KeyR') this.retryPressed = true;
       if (code === 'KeyM') this.mutePressed = true;
       if (code === 'Escape' || code === 'KeyP') this.pausePressed = true;
@@ -184,8 +188,10 @@ export class InputController {
       leftPressed: this.leftPressed,
       rightDown: this.rightDown,
       rightReleased: this.rightReleased,
+      creeping: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
       scanPressed: this.scanPressed,
       strikePressed: this.strikePressed,
+      tossPressed: this.tossPressed,
       retryPressed: this.retryPressed,
       mutePressed: this.mutePressed,
       pausePressed: this.pausePressed,
@@ -195,6 +201,7 @@ export class InputController {
     this.rightReleased = false;
     this.scanPressed = false;
     this.strikePressed = false;
+    this.tossPressed = false;
     this.retryPressed = false;
     this.mutePressed = false;
     this.pausePressed = false;

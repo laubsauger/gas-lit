@@ -4,8 +4,8 @@ export interface LoopCallbacks {
 }
 
 /**
- * Fixed-timestep simulation loop with hitstop time-scaling and screenshot pause support.
- * Render and camera feedback always receive realDt so trauma shake and flashes stay crisp.
+ * Fixed-timestep simulation loop with queued slow-mo after hitstop so explosion
+ * freeze-frames always land crisply before transitioning into slow-mo killcam!
  */
 export class GameLoop {
   private rafId: number | null = null;
@@ -13,6 +13,7 @@ export class GameLoop {
   private accumulator = 0;
   private elapsed = 0;
   private timeScale = 1;
+  private postHitstopScale = 1;
   private hitstopRemaining = 0;
   private simPaused = false;
   private fpsSmooth = 60;
@@ -40,7 +41,7 @@ export class GameLoop {
           this.hitstopRemaining -= rawDt;
           if (this.hitstopRemaining <= 0) {
             this.hitstopRemaining = 0;
-            this.timeScale = 1;
+            this.timeScale = this.postHitstopScale;
           }
         }
         const scaledDt = rawDt * this.timeScale;
@@ -64,14 +65,19 @@ export class GameLoop {
     }
   }
 
-  hitstop(durationMs: number, scale = 0.04): void {
+  hitstop(durationMs: number, scale = 0.03): void {
     this.hitstopRemaining = Math.max(this.hitstopRemaining, durationMs / 1000);
     this.timeScale = Math.min(this.timeScale, scale);
   }
 
+  /**
+   * Sets target slow-mo scale WITHOUT clobbering an active hitstop freeze-frame!
+   */
   setSlowMo(scale: number): void {
-    this.hitstopRemaining = 0;
-    this.timeScale = scale;
+    this.postHitstopScale = scale;
+    if (this.hitstopRemaining <= 0) {
+      this.timeScale = scale;
+    }
   }
 
   setPaused(paused: boolean): void {

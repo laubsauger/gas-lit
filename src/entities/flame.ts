@@ -8,56 +8,60 @@ export interface FlameUpdateResult {
   blewOut: boolean;
   burnedOut: boolean;
   ignitedGas: boolean;
+  ignitionCharge: number;
   lelRatio: number;
   windStress: number;
 }
 
 /**
- * Bidirectional matchstick / open flame coupled to the 2D fluid solver:
- *  - Injects heat & gentle thermal updraft into the fluid grid
- *  - Reads fluid velocity (bends flame, blows out in strong gusts or wild arm whips)
- *  - Shifts to a Davy-safety-lamp eerie electric blue halo as fuel nears LEL!
+ * Bidirectional matchstick / open flame with:
+ *  - 0.32s clutch ignition fuse (violent blue flare + hiss lets skilled players yank back!)
+ *  - RMB Cup/Shield suppresses ignition up to 130% LEL at tiny light radius (real tightrope!)
+ *  - Diegetic burn-down: matchstick physically shortens as fuel runs low
  */
 export class FlameEntity {
   readonly group = new THREE.Group();
   readonly light: THREE.PointLight;
 
+  private readonly stickPivot = new THREE.Group();
   private readonly outerMesh: THREE.Mesh;
   private readonly innerMesh: THREE.Mesh;
   private readonly haloMesh: THREE.Mesh;
   private readonly outerMat: MeshStandardNodeMaterial;
   private readonly innerMat: MeshStandardNodeMaterial;
   private readonly haloMat: MeshStandardNodeMaterial;
-  private readonly stickMesh: THREE.Mesh;
 
   lit = true;
   shielded = false;
-  burnRemainingSec = 18;
-  maxBurnSec = 18;
+  burnRemainingSec = 22;
+  maxBurnSec = 22;
   windStress = 0;
+  ignitionCharge = 0;
 
   private readonly worldPos = new THREE.Vector3();
   private readonly ownedGeo: THREE.BufferGeometry[] = [];
   private readonly ownedMat: THREE.Material[] = [];
 
   constructor(castShadow = true) {
-    const stickGeo = new THREE.CylinderGeometry(0.018, 0.02, 0.42, 6);
-    const stickMat = new MeshStandardNodeMaterial({ color: 0xc99c62, roughness: 0.85 });
-    this.stickMesh = new THREE.Mesh(stickGeo, stickMat);
-    this.stickMesh.rotation.x = Math.PI * 0.44;
-    this.stickMesh.position.set(0, 0.06, 0.22);
-    this.group.add(this.stickMesh);
+    this.group.add(this.stickPivot);
+
+    const stickGeo = new THREE.CylinderGeometry(0.017, 0.02, 0.42, 6);
+    const stickMat = new MeshStandardNodeMaterial({ color: 0xc99c62, roughness: 0.82 });
+    const stickMesh = new THREE.Mesh(stickGeo, stickMat);
+    stickMesh.rotation.x = Math.PI * 0.44;
+    stickMesh.position.set(0, 0.06, 0.21);
+    this.stickPivot.add(stickMesh);
 
     const headGeo = new THREE.SphereGeometry(0.032, 8, 8);
-    const headMat = new MeshStandardNodeMaterial({ color: 0xc22727, roughness: 0.65 });
+    const headMat = new MeshStandardNodeMaterial({ color: 0xc22727, roughness: 0.6 });
     const head = new THREE.Mesh(headGeo, headMat);
-    head.position.set(0, 0.11, 0.42);
-    this.group.add(head);
+    head.position.set(0, 0.11, 0.41);
+    this.stickPivot.add(head);
 
     this.outerMat = new MeshStandardNodeMaterial({
-      color: 0xff9f1c,
+      color: 0xffa62b,
       emissive: 0xff5a00,
-      emissiveIntensity: 3.4,
+      emissiveIntensity: 3.6,
       roughness: 0.15,
       transparent: true,
       opacity: 0.94,
@@ -65,61 +69,63 @@ export class FlameEntity {
     const outerGeo = new THREE.ConeGeometry(0.085, 0.28, 10);
     outerGeo.translate(0, 0.12, 0);
     this.outerMesh = new THREE.Mesh(outerGeo, this.outerMat);
-    this.outerMesh.position.set(0, 0.12, 0.42);
-    this.group.add(this.outerMesh);
+    this.outerMesh.position.set(0, 0.12, 0.41);
+    this.stickPivot.add(this.outerMesh);
 
     this.innerMat = new MeshStandardNodeMaterial({
       color: 0xfff8d6,
       emissive: 0xffdf73,
-      emissiveIntensity: 4.5,
+      emissiveIntensity: 4.8,
       roughness: 0.1,
     });
     const innerGeo = new THREE.ConeGeometry(0.044, 0.16, 8);
     innerGeo.translate(0, 0.07, 0);
     this.innerMesh = new THREE.Mesh(innerGeo, this.innerMat);
-    this.innerMesh.position.set(0, 0.12, 0.42);
-    this.group.add(this.innerMesh);
+    this.innerMesh.position.set(0, 0.12, 0.41);
+    this.stickPivot.add(this.innerMesh);
 
-    // Davy-safety-lamp blue halo telegraphing invisible gasoline vapor!
+    // Davy-safety-lamp electric blue corona warning as invisible vapor approaches ignition!
     this.haloMat = new MeshStandardNodeMaterial({
-      color: 0x2ec4ff,
-      emissive: 0x18a0ff,
-      emissiveIntensity: 4.2,
+      color: 0x38d9ff,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 5.0,
       transparent: true,
       opacity: 0,
-      roughness: 0.2,
+      roughness: 0.15,
     });
-    const haloGeo = new THREE.ConeGeometry(0.14, 0.44, 10);
+    const haloGeo = new THREE.ConeGeometry(0.15, 0.48, 10);
     haloGeo.translate(0, 0.18, 0);
     this.haloMesh = new THREE.Mesh(haloGeo, this.haloMat);
-    this.haloMesh.position.set(0, 0.12, 0.42);
-    this.group.add(this.haloMesh);
+    this.haloMesh.position.set(0, 0.12, 0.41);
+    this.stickPivot.add(this.haloMesh);
 
-    this.light = new THREE.PointLight(0xff9b3d, 14, 13.5, 1.55);
-    this.light.position.set(0, 0.42, 0.42);
+    this.light = new THREE.PointLight(0xff9b3d, 16, 13.0, 1.5);
+    this.light.position.set(0, 0.42, 0.41);
     this.light.castShadow = castShadow;
     if (castShadow) {
       this.light.shadow.mapSize.set(1024, 1024);
       this.light.shadow.bias = -0.0015;
-      this.light.shadow.camera.near = 0.25;
-      this.light.shadow.camera.far = 14;
+      this.light.shadow.camera.near = 0.2;
+      this.light.shadow.camera.far = 13.5;
     }
-    this.group.add(this.light);
+    this.stickPivot.add(this.light);
 
     this.ownedGeo.push(stickGeo, headGeo, outerGeo, innerGeo, haloGeo);
     this.ownedMat.push(stickMat, headMat, this.outerMat, this.innerMat, this.haloMat);
   }
 
-  strike(burnSec = 18): void {
+  strike(burnSec = 22): void {
     this.lit = true;
     this.maxBurnSec = burnSec;
     this.burnRemainingSec = burnSec;
     this.windStress = 0;
+    this.ignitionCharge = 0;
   }
 
   extinguish(): void {
     this.lit = false;
     this.windStress = 0;
+    this.ignitionCharge = 0;
     this.outerMesh.visible = false;
     this.innerMesh.visible = false;
     this.haloMesh.visible = false;
@@ -151,12 +157,12 @@ export class FlameEntity {
         blewOut: false,
         burnedOut: false,
         ignitedGas: false,
+        ignitionCharge: 0,
         lelRatio: probe.lelRatio,
         windStress: 0,
       };
     }
 
-    // Burn down slowly (shielding slightly conserves match against drafts)
     this.burnRemainingSec = Math.max(0, this.burnRemainingSec - dt);
     if (this.burnRemainingSec <= 0) {
       this.extinguish();
@@ -165,18 +171,23 @@ export class FlameEntity {
         blewOut: false,
         burnedOut: true,
         ignitedGas: false,
+        ignitionCharge: 0,
         lelRatio: probe.lelRatio,
         windStress: 0,
       };
     }
 
-    // Wind / fast arm-whip blowout check
-    const shieldFactor = this.shielded ? 0.35 : 1.0;
-    const effectiveWind = (probe.speed + handSpeed * 0.42) * shieldFactor;
-    if (effectiveWind > 7.8) {
-      this.windStress = Math.min(1.0, this.windStress + (effectiveWind - 7.4) * dt * 0.65);
+    // Diegetic matchstick burn-down (physically shrinks as fuel gets low!)
+    const burnFrac = this.burnRemainingSec / Math.max(1, this.maxBurnSec);
+    this.stickPivot.scale.z = 0.58 + 0.42 * burnFrac;
+
+    // Wind / wild arm-whip blowout check (shielding protects from wind)
+    const shieldFactor = this.shielded ? 0.25 : 1.0;
+    const effectiveWind = (probe.speed + handSpeed * 0.28) * shieldFactor;
+    if (effectiveWind > 8.8) {
+      this.windStress = Math.min(1.0, this.windStress + (effectiveWind - 8.4) * dt * 0.6);
     } else {
-      this.windStress = Math.max(0, this.windStress - dt * 1.4);
+      this.windStress = Math.max(0, this.windStress - dt * 1.5);
     }
 
     if (this.windStress >= 1.0) {
@@ -186,67 +197,77 @@ export class FlameEntity {
         blewOut: true,
         burnedOut: false,
         ignitedGas: false,
+        ignitionCharge: 0,
         lelRatio: probe.lelRatio,
         windStress: 1,
       };
     }
 
-    // Inject heat into fluid grid (if inside flammable concentration -> KABOOM!)
-    const heatRadius = this.shielded ? 0.42 : 0.64;
-    const heatStrength = this.shielded ? 0.8 : 1.28;
+    // 0.32s CLUTCH IGNITION FUSE!
+    // Cupping/Shielding (RMB) suppresses ignition up to 130% LEL at tiny light radius!
+    const safeLelLimit = this.shielded ? 1.32 : 0.98;
     let ignitedGas = false;
-    if (probe.inFlammableWindow) {
-      ignitedGas = true;
-      fluid.injectHeat(
-        tip.x,
-        tip.z,
-        heatRadius + 0.35,
-        2.1,
-        ownerName,
-        `${ownerName} waved an open match straight into gasoline vapor`,
-      );
+    if (probe.lelRatio >= safeLelLimit) {
+      const chargeSpeed = 3.1 + (probe.lelRatio - safeLelLimit) * 3.5;
+      this.ignitionCharge = Math.min(1.0, this.ignitionCharge + dt * chargeSpeed);
+      if (this.ignitionCharge >= 1.0) {
+        ignitedGas = true;
+        this.ignitionCharge = 0;
+        fluid.injectHeat(
+          tip.x,
+          tip.z,
+          0.72,
+          2.0,
+          ownerName,
+          `${ownerName} held a lit match inside explosive gasoline vapor`,
+        );
+      }
     } else {
-      fluid.injectHeat(tip.x, tip.z, heatRadius, heatStrength * dt * 3.5, ownerName);
+      this.ignitionCharge = Math.max(0, this.ignitionCharge - dt * 4.5);
     }
 
-    // Visual flame animation + Davy safety-lamp blue halo telegraph!
-    const lifeScale = 0.52 + 0.48 * Math.min(1, this.burnRemainingSec / 4);
+    // Visual flame animation + dramatic Davy safety-lamp blue corona
+    const sputter = burnFrac < 0.18 ? 0.65 + Math.sin(elapsed * 55) * 0.35 : 1.0;
+    const lifeScale = (0.58 + 0.42 * Math.min(1, burnFrac * 3.5)) * sputter;
     const flicker = 1 + Math.sin(elapsed * 34 + tip.x * 3) * 0.1 + Math.cos(elapsed * 51) * 0.06;
-    const gasExcite = THREE.MathUtils.clamp((probe.lelRatio - 0.35) / 0.65, 0, 1);
+    const gasExcite = Math.max(
+      THREE.MathUtils.clamp((probe.lelRatio - 0.25) / 0.72, 0, 1),
+      this.ignitionCharge,
+    );
 
     this.outerMesh.visible = true;
     this.innerMesh.visible = true;
+    const flare = 1 + gasExcite * 0.75 + this.ignitionCharge * 0.85;
     this.outerMesh.scale.set(
       lifeScale * (1 - this.windStress * 0.25),
-      lifeScale * flicker * (1 + gasExcite * 0.65),
+      lifeScale * flicker * flare,
       lifeScale * (1 - this.windStress * 0.25),
     );
     this.innerMesh.scale.copy(this.outerMesh.scale);
 
-    // Bend flame along local airflow vector
     const bendX = THREE.MathUtils.clamp(probe.vx * 0.08, -0.55, 0.55);
     const bendZ = THREE.MathUtils.clamp(probe.vz * 0.08, -0.55, 0.55);
     this.outerMesh.rotation.set(bendZ, 0, -bendX);
     this.innerMesh.rotation.copy(this.outerMesh.rotation);
     this.haloMesh.rotation.copy(this.outerMesh.rotation);
 
-    // Electric blue warning halo grows cleanly from 40% -> 100% LEL
-    this.haloMesh.visible = gasExcite > 0.05;
-    this.haloMat.opacity = gasExcite * 0.78;
+    this.haloMesh.visible = gasExcite > 0.04;
+    this.haloMat.opacity = Math.min(0.95, gasExcite * 0.85 + this.ignitionCharge * 0.35);
     this.haloMesh.scale.set(
-      0.85 + gasExcite * 0.55,
-      0.9 + gasExcite * 1.15 * flicker,
-      0.85 + gasExcite * 0.55,
+      0.9 + gasExcite * 0.65 + this.ignitionCharge * 0.55,
+      1.0 + gasExcite * 1.25 * flicker + this.ignitionCharge * 0.8,
+      0.9 + gasExcite * 0.65 + this.ignitionCharge * 0.55,
     );
 
-    // Dynamic shadow-casting torchlight (shrinks when cupped/shielded, shifts blue-white near LEL!)
-    const baseIntensity = this.shielded ? 7.2 : 15.5;
-    this.light.intensity = baseIntensity * lifeScale * (0.9 + flicker * 0.12) * (1 - this.windStress * 0.3);
-    this.light.distance = this.shielded ? 8.2 : 14.5;
+    // Dynamic shadow-casting torchlight (shrinks tight when cupped with RMB, shifts vivid blue on clutch!)
+    const baseIntensity = this.shielded ? 6.2 : 18.5;
+    this.light.intensity =
+      baseIntensity * lifeScale * (0.9 + flicker * 0.12) * (1 - this.windStress * 0.3) * (1 + this.ignitionCharge * 0.7);
+    this.light.distance = this.shielded ? 6.8 : 13.5;
     this.light.color.setRGB(
-      1.0 - gasExcite * 0.45,
-      0.62 + gasExcite * 0.22,
-      0.24 + gasExcite * 0.74,
+      1.0 - gasExcite * 0.55,
+      0.62 + gasExcite * 0.26,
+      0.24 + gasExcite * 0.76,
     );
 
     return {
@@ -254,6 +275,7 @@ export class FlameEntity {
       blewOut: false,
       burnedOut: false,
       ignitedGas,
+      ignitionCharge: this.ignitionCharge,
       lelRatio: probe.lelRatio,
       windStress: this.windStress,
     };

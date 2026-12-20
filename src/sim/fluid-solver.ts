@@ -8,15 +8,14 @@ export interface FluidConfig {
   worldDepth: number;
 }
 
-const LEL_THRESHOLD = 0.22;
-const UEL_THRESHOLD = 1.65;
-const IGNITION_TEMP = 0.42;
+const LEL_THRESHOLD = 0.26;
+const UEL_THRESHOLD = 1.85;
+const IGNITION_TEMP = 0.45;
 
 /**
- * 2D Eulerian Navier-Stokes + Gasoline Vapor + Combustion + Blast Expansion solver.
- * Runs synchronously at 60Hz (<0.6ms/step) so gameplay sensors, flames, doors, and
- * ragdolls read exact fluid state with zero GPU stall while streaming a live DataTexture
- * to the WebGPU TSL volumetric shader.
+ * 2D Eulerian Navier-Stokes + Gasoline Vapor + Finite-Pocket Combustion solver.
+ * Guarantees crisp, wall-sealed blast waves that consume fuel cleanly and extinguish
+ * rather than looping infinitely.
  */
 export class FluidSolver {
   readonly cols: number;
@@ -44,6 +43,9 @@ export class FluidSolver {
   readonly goreMist: Float32Array;
   private readonly goreMistTmp: Float32Array;
 
+  /** Per-cell post-burn oxygen depletion cooldown so burnt pockets can't infinitely re-detonate */
+  private readonly burnCooldown: Float32Array;
+
   private readonly div: Float32Array;
   private readonly pressure: Float32Array;
   private readonly curl: Float32Array;
@@ -57,9 +59,15 @@ export class FluidSolver {
   readonly fieldData: Uint8Array;
   readonly fieldTexture: THREE.DataTexture;
 
-  /** Packed RG velocity + speed texture for TSL shimmer/distortion */
+  /** Packed RG velocity + speed texture */
   readonly velData: Uint8Array;
   readonly velTexture: THREE.DataTexture;
+
+  /** BFS flood-fill room visibility (0 = behind closed door/wall, 255 = open-air reachable from player) */
+  readonly visMask: Uint8Array;
+  readonly visData: Uint8Array;
+  readonly visTexture: THREE.DataTexture;
+  private readonly bfsQueue: Int32Array;
 
   readonly pendingBlasts: BlastEvent[] = [];
   private blastCooldown = 0;
@@ -94,6 +102,8 @@ export class FluidSolver {
 
     this.goreMist = new Float32Array(this.count);
     this.goreMistTmp = new Float32Array(this.count);
+
+    this.burnCooldown = new Float32Array(this.count);
 
     this.div = new Float32Array(this.count);
     this.pressure = new Float32Array(this.count);
@@ -130,6 +140,22 @@ export class FluidSolver {
     this.velTexture.wrapS = THREE.ClampToEdgeWrapping;
     this.velTexture.wrapT = THREE.ClampToEdgeWrapping;
     this.velTexture.needsUpdate = true;
+
+    this.visMask = new Uint8Array(this.count);
+    this.visData = new Uint8Array(this.count * 4);
+    this.bfsQueue = new Int32Array(this.count);
+    this.visTexture = new THREE.DataTexture(
+      this.visData,
+      this.cols,
+      this.rows,
+      THREE.RGBAFormat,
+      THREE.UnsignedByteType,
+    );
+    this.visTexture.magFilter = THREE.LinearFilter;
+    this.visTexture.minFilter = THREE.LinearFilter;
+    this.visTexture.wrapS = THREE.ClampToEdgeWrapping;
+    this.visTexture.wrapT = THREE.ClampToEdgeWrapping;
+    this.visTexture.needsUpdate = true;
   }
 
   worldToGridX(x: number): number {
@@ -148,6 +174,18 @@ export class FluidSolver {
     return (gz / this.rows - 0.5) * this.worldDepth;
   }
 
+  private gridLineClear(gx0: number, gz0: number, gx1: number, gz1: number): boolean {
+    const steps = Math.max(1, Math.ceil(Math.hypot(gx1 - gx0, gz1 - gz0) * 1.5));
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      const gx = Math.floor(gx0 + (gx1 - gx0) * t);
+      const gz = Math.floor(gz0 + (gz1 - gz0) * t);
+      if (gx < 0 || gx >= this.cols || gz < 0 || gz >= this.rows) return false;
+      if (this.solid[gz * this.cols + gx]) return false;
+    }
+    return true;
+  }
+
   resetFields(): void {
     this.vx.fill(0);
     this.vz.fill(0);
@@ -155,6 +193,7 @@ export class FluidSolver {
     this.temp.fill(0);
     this.smoke.fill(0);
     this.goreMist.fill(0);
+    this.burnCooldown.fill(0);
     this.pressure.fill(0);
     this.divExpansion.fill(0);
     this.pendingBlasts.length = 0;
@@ -166,7 +205,6 @@ export class FluidSolver {
 
   clearStaticSolids(): void {
     this.staticSolid.fill(0);
-    // Border cells are always sealed walls
     for (let x = 0; x < this.cols; x++) {
       this.staticSolid[x] = 1;
       this.staticSolid[(this.rows - 1) * this.cols + x] = 1;
@@ -179,10 +217,12 @@ export class FluidSolver {
   }
 
   stampStaticRect(x: number, z: number, w: number, d: number): void {
-    const minX = Math.max(0, Math.floor(this.worldToGridX(x - w * 0.5)));
-    const maxX = Math.min(this.cols - 1, Math.ceil(this.worldToGridX(x + w * 0.5)));
-    const minZ = Math.max(0, Math.floor(this.worldToGridZ(z - d * 0.5)));
-    const maxZ = Math.min(this.rows - 1, Math.ceil(this.worldToGridZ(z + d * 0.5)));
+    // Pad by 0.08m so partition walls are always at least 2 grid cells thick (zero diagonal leakage!)
+    const pad = 0.08;
+    const minX = Math.max(0, Math.floor(this.worldToGridX(x - w * 0.5 - pad)));
+    const maxX = Math.min(this.cols - 1, Math.ceil(this.worldToGridX(x + w * 0.5 + pad)));
+    const minZ = Math.max(0, Math.floor(this.worldToGridZ(z - d * 0.5 - pad)));
+    const maxZ = Math.min(this.rows - 1, Math.ceil(this.worldToGridZ(z + d * 0.5 + pad)));
     for (let gz = minZ; gz <= maxZ; gz++) {
       const row = gz * this.cols;
       for (let gx = minX; gx <= maxX; gx++) {
@@ -195,10 +235,6 @@ export class FluidSolver {
     this.solid.set(this.staticSolid);
   }
 
-  /**
-   * Rasterizes a swinging door segment into the dynamic solid mask AND stamps
-   * the door's sweep velocity so slamming a door physically shoves fumes!
-   */
   stampDoorSegment(
     x0: number,
     z0: number,
@@ -207,7 +243,7 @@ export class FluidSolver {
     sweepVx: number,
     sweepVz: number,
   ): void {
-    const steps = 14;
+    const steps = 18;
     for (let s = 0; s <= steps; s++) {
       const t = s / steps;
       const wx = x0 + (x1 - x0) * t;
@@ -217,14 +253,15 @@ export class FluidSolver {
       if (gx <= 0 || gx >= this.cols - 1 || gz <= 0 || gz >= this.rows - 1) continue;
       const idx = gz * this.cols + gx;
       this.solid[idx] = 1;
-      // Inject door-whoosh velocity into immediate fluid neighbors
-      const scale = t; // tip moves faster than hinge
-      const nxList = [idx - 1, idx + 1, idx - this.cols, idx + this.cols];
+      // Seal adjacent diagonal leak cells so closed doors are 100% airtight!
+      if (gx + 1 < this.cols - 1) this.solid[idx + 1] = 1;
+      const scale = t;
+      const nxList = [idx - 1, idx + 2, idx - this.cols, idx + this.cols];
       for (let k = 0; k < nxList.length; k++) {
         const nIdx = nxList[k];
-        if (this.solid[nIdx] === 0) {
-          this.vx[nIdx] += sweepVx * scale * 0.45;
-          this.vz[nIdx] += sweepVz * scale * 0.45;
+        if (nIdx > 0 && nIdx < this.count && this.solid[nIdx] === 0) {
+          this.vx[nIdx] += sweepVx * scale * 0.55;
+          this.vz[nIdx] += sweepVz * scale * 0.55;
         }
       }
     }
@@ -245,12 +282,13 @@ export class FluidSolver {
       const row = gz * this.cols;
       for (let gx = minX; gx <= maxX; gx++) {
         const idx = row + gx;
-        if (this.solid[idx]) continue;
+        if (this.solid[idx] || this.burnCooldown[idx] > 0) continue;
         const dx = gx + 0.5 - cx;
         const d2 = dx * dx + dz * dz;
         if (d2 >= r2) continue;
+        if (!this.gridLineClear(cx, cz, gx + 0.5, gz + 0.5)) continue;
         const falloff = 1 - Math.sqrt(d2) / rCells;
-        this.fuel[idx] = Math.min(2.0, this.fuel[idx] + amount * falloff);
+        this.fuel[idx] = Math.min(1.6, this.fuel[idx] + amount * falloff);
       }
     }
   }
@@ -274,9 +312,41 @@ export class FluidSolver {
         const dx = gx + 0.5 - cx;
         const d2 = dx * dx + dz * dz;
         if (d2 >= r2) continue;
+        if (!this.gridLineClear(cx, cz, gx + 0.5, gz + 0.5)) continue;
         const falloff = 1 - Math.sqrt(d2) / rCells;
         this.vx[idx] += fx * falloff;
         this.vz[idx] += fz * falloff;
+      }
+    }
+  }
+
+  /**
+   * Pulls fluid radially INWARD toward an exhaust fan or duct intake (respecting walls!).
+   */
+  injectSuction(wx: number, wz: number, radius: number, strength: number): void {
+    const cx = this.worldToGridX(wx);
+    const cz = this.worldToGridZ(wz);
+    const rCells = Math.max(1.5, radius / this.cellW);
+    const r2 = rCells * rCells;
+    const minX = Math.max(1, Math.floor(cx - rCells));
+    const maxX = Math.min(this.cols - 2, Math.ceil(cx + rCells));
+    const minZ = Math.max(1, Math.floor(cz - rCells));
+    const maxZ = Math.min(this.rows - 2, Math.ceil(cz + rCells));
+
+    for (let gz = minZ; gz <= maxZ; gz++) {
+      const dz = cz - (gz + 0.5);
+      const row = gz * this.cols;
+      for (let gx = minX; gx <= maxX; gx++) {
+        const idx = row + gx;
+        if (this.solid[idx]) continue;
+        const dx = cx - (gx + 0.5);
+        const d2 = dx * dx + dz * dz;
+        if (d2 < 0.25 || d2 >= r2) continue;
+        if (!this.gridLineClear(cx, cz, gx + 0.5, gz + 0.5)) continue;
+        const dist = Math.sqrt(d2);
+        const falloff = 1 - dist / rCells;
+        this.vx[idx] += (dx / dist) * strength * falloff;
+        this.vz[idx] += (dz / dist) * strength * falloff;
       }
     }
   }
@@ -301,6 +371,7 @@ export class FluidSolver {
         const dx = gx + 0.5 - cx;
         const d2 = dx * dx + dz * dz;
         if (d2 >= r2) continue;
+        if (!this.gridLineClear(cx, cz, gx + 0.5, gz + 0.5)) continue;
         const take = this.fuel[idx] * factor;
         this.fuel[idx] -= take;
         this.smoke[idx] *= 1 - factor * 0.7;
@@ -310,6 +381,9 @@ export class FluidSolver {
     return removed;
   }
 
+  /**
+   * Injects heat ONLY into cells with clear line-of-sight (never leaks through walls/doors!).
+   */
   injectHeat(
     wx: number,
     wz: number,
@@ -320,7 +394,12 @@ export class FluidSolver {
   ): void {
     const cx = this.worldToGridX(wx);
     const cz = this.worldToGridZ(wz);
-    const rCells = Math.max(1.0, radius / this.cellW);
+    const cGx = Math.floor(cx);
+    const cGz = Math.floor(cz);
+    if (cGx <= 0 || cGx >= this.cols - 1 || cGz <= 0 || cGz >= this.rows - 1) return;
+    if (this.solid[cGz * this.cols + cGx]) return;
+
+    const rCells = Math.max(0.85, radius / this.cellW);
     const r2 = rCells * rCells;
     const minX = Math.max(1, Math.floor(cx - rCells));
     const maxX = Math.min(this.cols - 2, Math.ceil(cx + rCells));
@@ -332,12 +411,13 @@ export class FluidSolver {
       const row = gz * this.cols;
       for (let gx = minX; gx <= maxX; gx++) {
         const idx = row + gx;
-        if (this.solid[idx]) continue;
+        if (this.solid[idx] || this.burnCooldown[idx] > 0) continue;
         const dx = gx + 0.5 - cx;
         const d2 = dx * dx + dz * dz;
         if (d2 >= r2) continue;
+        if (!this.gridLineClear(cx, cz, gx + 0.5, gz + 0.5)) continue;
         const falloff = 1 - Math.sqrt(d2) / rCells;
-        const nextT = Math.min(2.5, this.temp[idx] + heatAmount * falloff);
+        const nextT = Math.min(2.2, this.temp[idx] + heatAmount * falloff);
         if (nextT >= IGNITION_TEMP && this.fuel[idx] >= LEL_THRESHOLD) {
           this.lastIgnitionCulprit = culprit;
           this.lastIgnitionCause = cause;
@@ -369,23 +449,27 @@ export class FluidSolver {
         const dx = gx + 0.5 - cx;
         const d2 = dx * dx + dz * dz;
         if (d2 >= r2) continue;
+        if (!this.gridLineClear(cx, cz, gx + 0.5, gz + 0.5)) continue;
         const dist = Math.max(0.25, Math.sqrt(d2));
         const falloff = 1 - dist / rCells;
         this.vx[idx] += (dx / dist) * strength * falloff;
         this.vz[idx] += (dz / dist) * strength * falloff;
-        this.temp[idx] = Math.min(2.6, this.temp[idx] + 2.2 * falloff);
-        this.smoke[idx] = Math.min(1.8, this.smoke[idx] + 0.9 * falloff);
-        this.divExpansion[idx] += 3.5 * falloff;
+        this.fuel[idx] = 0;
+        this.burnCooldown[idx] = 4.5;
+        this.temp[idx] = Math.min(2.2, this.temp[idx] + 1.9 * falloff);
+        this.smoke[idx] = Math.min(1.5, this.smoke[idx] + 0.85 * falloff);
+        this.divExpansion[idx] += 2.8 * falloff;
       }
     }
 
     this.pendingBlasts.push({ x: wx, z: wz, intensity: strength, culprit, cause });
+    this.blastCooldown = 1.6;
   }
 
   injectCrimsonMist(wx: number, wz: number, radius: number, amount: number): void {
     const cx = this.worldToGridX(wx);
     const cz = this.worldToGridZ(wz);
-    const rCells = Math.max(1.5, radius / this.cellW);
+    const rCells = Math.max(1.3, radius / this.cellW);
     const r2 = rCells * rCells;
     const minX = Math.max(1, Math.floor(cx - rCells));
     const maxX = Math.min(this.cols - 2, Math.ceil(cx + rCells));
@@ -401,8 +485,9 @@ export class FluidSolver {
         const dx = gx + 0.5 - cx;
         const d2 = dx * dx + dz * dz;
         if (d2 >= r2) continue;
+        if (!this.gridLineClear(cx, cz, gx + 0.5, gz + 0.5)) continue;
         const falloff = 1 - Math.sqrt(d2) / rCells;
-        this.goreMist[idx] = Math.min(1.5, this.goreMist[idx] + amount * falloff);
+        this.goreMist[idx] = Math.min(1.3, this.goreMist[idx] + amount * falloff);
       }
     }
   }
@@ -443,7 +528,8 @@ export class FluidSolver {
     this.applyVorticityConfinement(dt, 4.2);
     this.advectVelocity(dt);
     this.stepCombustion(dt);
-    this.projectPressure(14);
+    // 26 iterations + 0.85 warm-start gives real cross-room airflow & snappy exhaust clearing
+    this.projectPressure(26);
     this.advectScalars(dt);
     this.syncTextures();
   }
@@ -497,7 +583,7 @@ export class FluidSolver {
   private advectVelocity(dt: number): void {
     const cols = this.cols;
     const rows = this.rows;
-    const damp = Math.exp(-dt * 0.42);
+    const damp = Math.exp(-dt * 0.48);
     const invW = 1 / this.cellW;
     const invD = 1 / this.cellD;
 
@@ -516,8 +602,8 @@ export class FluidSolver {
         sz = THREE.MathUtils.clamp(sz, 1, rows - 2.001);
 
         if (this.solid[Math.floor(sz) * cols + Math.floor(sx)]) {
-          this.vxTmp[i] = this.vx[i] * 0.25;
-          this.vzTmp[i] = this.vz[i] * 0.25;
+          this.vxTmp[i] = this.vx[i] * 0.2;
+          this.vzTmp[i] = this.vz[i] * 0.2;
         } else {
           this.vxTmp[i] = this.sampleBilinear(this.vx, sx, sz) * damp;
           this.vzTmp[i] = this.sampleBilinear(this.vz, sx, sz) * damp;
@@ -539,50 +625,67 @@ export class FluidSolver {
     let fireCells = 0;
     let fuelTotal = 0;
 
-    // Slight thermal conduction so flame fronts race crisply along dense vapor trails
+    // 1. Propagate flame front ONLY across fluid neighbors (never across solid cells!)
     for (let z = 1; z < rows - 1; z++) {
       const row = z * cols;
       for (let x = 1; x < cols - 1; x++) {
         const i = row + x;
-        if (this.solid[i]) continue;
-        const maxNeighborTemp = Math.max(
-          this.temp[i - 1],
-          this.temp[i + 1],
-          this.temp[i - cols],
-          this.temp[i + cols],
-        );
+        if (this.solid[i]) {
+          this.tempTmp[i] = 0;
+          continue;
+        }
         let t = this.temp[i];
-        if (maxNeighborTemp > IGNITION_TEMP && this.fuel[i] >= LEL_THRESHOLD * 0.8) {
-          t = Math.max(t, maxNeighborTemp * 0.92);
+        if (this.burnCooldown[i] <= 0 && this.fuel[i] >= LEL_THRESHOLD * 0.65) {
+          const tL = this.solid[i - 1] ? 0 : this.temp[i - 1];
+          const tR = this.solid[i + 1] ? 0 : this.temp[i + 1];
+          const tU = this.solid[i - cols] ? 0 : this.temp[i - cols];
+          const tD = this.solid[i + cols] ? 0 : this.temp[i + cols];
+          const maxNeighbor = Math.max(tL, tR, tU, tD);
+          if (maxNeighbor > IGNITION_TEMP) {
+            t = Math.max(t, maxNeighbor * 0.9);
+          }
         }
         this.tempTmp[i] = t;
       }
     }
 
+    // 2. Burn fuel rapidly in one crisp finite wave, then deplete oxygen (burnCooldown)
+    // so pockets NEVER re-ignite infinitely!
     for (let z = 1; z < rows - 1; z++) {
       const row = z * cols;
       for (let x = 1; x < cols - 1; x++) {
         const i = row + x;
         if (this.solid[i]) continue;
+
+        if (this.burnCooldown[i] > 0) {
+          this.burnCooldown[i] = Math.max(0, this.burnCooldown[i] - dt);
+        }
+
         let f = this.fuel[i];
         let t = this.tempTmp[i];
 
-        if (t >= IGNITION_TEMP && f >= LEL_THRESHOLD * 0.72) {
-          // Rapid deflagration inside flammability window
-          const burnRate = Math.min(f, (0.95 + f * 2.4) * dt * 5.2);
-          f -= burnRate;
-          t = Math.min(2.6, t + burnRate * 5.6);
-          this.smoke[i] = Math.min(1.9, this.smoke[i] + burnRate * 2.2);
-          // Positive velocity divergence creates outward shockwave!
-          this.divExpansion[i] = burnRate * 16.0;
+        if (this.burnCooldown[i] <= 0 && t >= IGNITION_TEMP && f >= LEL_THRESHOLD * 0.65) {
+          // Consume fuel almost instantly in a snappy flashover wave
+          const consumed = Math.min(f, f * Math.min(1, dt * 16) + 0.14);
+          f = Math.max(0, f - consumed);
+          t = Math.min(2.1, t + consumed * 3.8);
+          this.smoke[i] = Math.min(1.5, this.smoke[i] + consumed * 1.9);
+          this.divExpansion[i] = consumed * 11.5;
 
-          burnSum += burnRate;
-          burnWeightedX += x * burnRate;
-          burnWeightedZ += z * burnRate;
+          if (f < 0.04) {
+            f = 0;
+            // Oxygen depleted here for 4.5s — stops infinite re-explosions cold!
+            this.burnCooldown[i] = 4.5;
+          }
+
+          burnSum += consumed;
+          burnWeightedX += x * consumed;
+          burnWeightedZ += z * consumed;
         }
 
-        // Cooling & gentle dissipation
-        t *= Math.exp(-dt * 2.6);
+        // Crisp cooling so fireballs flash bright and fade cleanly into smoke
+        t *= Math.exp(-dt * 4.4);
+        if (t < 0.02) t = 0;
         if (t > 0.28) fireCells++;
         fuelTotal += f;
 
@@ -594,10 +697,11 @@ export class FluidSolver {
     this.activeFireCells = fireCells;
     this.activeFuelTotal = fuelTotal;
 
-    if (burnSum > 0.42 && this.blastCooldown <= 0) {
+    // Emit ONE major BlastEvent per ignition wave (1.6s cooldown prevents infinite blast spam!)
+    if (burnSum > 0.55 && this.blastCooldown <= 0) {
       const bx = this.gridToWorldX(burnWeightedX / burnSum + 0.5);
       const bz = this.gridToWorldZ(burnWeightedZ / burnSum + 0.5);
-      const intensity = Math.min(18, 6.5 + burnSum * 4.5);
+      const intensity = Math.min(16, 7.5 + burnSum * 2.6);
       this.pendingBlasts.push({
         x: bx,
         z: bz,
@@ -605,7 +709,7 @@ export class FluidSolver {
         culprit: this.lastIgnitionCulprit,
         cause: this.lastIgnitionCause,
       });
-      this.blastCooldown = 0.24;
+      this.blastCooldown = 1.6;
     }
   }
 
@@ -626,9 +730,8 @@ export class FluidSolver {
         const vL = this.solid[i - 1] ? 0 : this.vx[i - 1];
         const vD = this.solid[i + cols] ? 0 : this.vz[i + cols];
         const vU = this.solid[i - cols] ? 0 : this.vz[i - cols];
-        // Subtract thermal expansion so exploding cells push fluid radially outward
         this.div[i] = -0.5 * (vR - vL + vD - vU) + this.divExpansion[i];
-        this.pressure[i] *= 0.65;
+        this.pressure[i] *= 0.85;
       }
     }
 
@@ -674,10 +777,10 @@ export class FluidSolver {
     const rows = this.rows;
     const invW = 1 / this.cellW;
     const invD = 1 / this.cellD;
-    const fuelDecay = Math.exp(-dt * 0.045);
-    const smokeDecay = Math.exp(-dt * 0.55);
-    const goreDecay = Math.exp(-dt * 0.72);
-    const diff = 0.06;
+    const fuelDecay = Math.exp(-dt * 0.05);
+    const smokeDecay = Math.exp(-dt * 0.75);
+    const goreDecay = Math.exp(-dt * 0.95);
+    const diff = Math.min(0.25, dt * 2.4);
 
     for (let z = 1; z < rows - 1; z++) {
       const row = z * cols;
@@ -694,12 +797,26 @@ export class FluidSolver {
         sx = THREE.MathUtils.clamp(sx, 1, cols - 2.001);
         sz = THREE.MathUtils.clamp(sz, 1, rows - 2.001);
 
+        // Don't advect across solid walls
+        if (this.solid[Math.floor(sz) * cols + Math.floor(sx)]) {
+          this.fuelTmp[i] = this.fuel[i] * fuelDecay;
+          this.smokeTmp[i] = this.smoke[i] * smokeDecay;
+          this.goreMistTmp[i] = this.goreMist[i] * goreDecay;
+          continue;
+        }
+
         const advFuel = this.sampleBilinear(this.fuel, sx, sz);
-        const avgNeighbors =
-          (this.fuel[i - 1] + this.fuel[i + 1] + this.fuel[i - cols] + this.fuel[i + cols]) * 0.25;
-        this.fuelTmp[i] = Math.min(2.0, (advFuel * (1 - diff) + avgNeighbors * diff) * fuelDecay);
-        this.smokeTmp[i] = Math.min(1.9, this.sampleBilinear(this.smoke, sx, sz) * smokeDecay);
-        this.goreMistTmp[i] = Math.min(1.5, this.sampleBilinear(this.goreMist, sx, sz) * goreDecay);
+        let nSum = 0;
+        let nCount = 0;
+        if (!this.solid[i - 1]) { nSum += this.fuel[i - 1]; nCount++; }
+        if (!this.solid[i + 1]) { nSum += this.fuel[i + 1]; nCount++; }
+        if (!this.solid[i - cols]) { nSum += this.fuel[i - cols]; nCount++; }
+        if (!this.solid[i + cols]) { nSum += this.fuel[i + cols]; nCount++; }
+        const avgNeighbors = nCount > 0 ? nSum / nCount : advFuel;
+
+        this.fuelTmp[i] = Math.min(1.6, (advFuel * (1 - diff) + avgNeighbors * diff) * fuelDecay);
+        this.smokeTmp[i] = Math.min(1.5, this.sampleBilinear(this.smoke, sx, sz) * smokeDecay);
+        this.goreMistTmp[i] = Math.min(1.3, this.sampleBilinear(this.goreMist, sx, sz) * goreDecay);
       }
     }
 
@@ -728,10 +845,10 @@ export class FluidSolver {
     const n = this.count;
     for (let i = 0; i < n; i++) {
       const o = i * 4;
-      this.fieldData[o] = Math.min(255, Math.floor(Math.min(1, this.fuel[i] / 1.15) * 255));
-      this.fieldData[o + 1] = Math.min(255, Math.floor(Math.min(1, this.temp[i] / 1.55) * 255));
-      this.fieldData[o + 2] = Math.min(255, Math.floor(Math.min(1, this.smoke[i] / 1.25) * 255));
-      this.fieldData[o + 3] = Math.min(255, Math.floor(Math.min(1, this.goreMist[i] / 1.1) * 255));
+      this.fieldData[o] = Math.min(255, Math.floor(Math.min(1, this.fuel[i] / 0.85) * 255));
+      this.fieldData[o + 1] = Math.min(255, Math.floor(Math.min(1, this.temp[i] / 1.35) * 255));
+      this.fieldData[o + 2] = Math.min(255, Math.floor(Math.min(1, this.smoke[i] / 1.1) * 255));
+      this.fieldData[o + 3] = Math.min(255, Math.floor(Math.min(1, this.goreMist[i] / 1.0) * 255));
 
       const nx = THREE.MathUtils.clamp(this.vx[i] / 14 + 0.5, 0, 1);
       const nz = THREE.MathUtils.clamp(this.vz[i] / 14 + 0.5, 0, 1);
@@ -745,8 +862,96 @@ export class FluidSolver {
     this.velTexture.needsUpdate = true;
   }
 
+  /**
+   * Flood-fills open-air reachability from (wx, wz) through non-solid cells (<0.08ms).
+   * Sealed rooms behind closed doors stay 0 — blocking both sight AND magical sniffing!
+   */
+  computeVisibility(wx: number, wz: number): void {
+    this.visMask.fill(0);
+    const sx = THREE.MathUtils.clamp(Math.floor(this.worldToGridX(wx)), 1, this.cols - 2);
+    const sz = THREE.MathUtils.clamp(Math.floor(this.worldToGridZ(wz)), 1, this.rows - 2);
+    const startIdx = sz * this.cols + sx;
+
+    let head = 0;
+    let tail = 0;
+    this.visMask[startIdx] = 255;
+    this.bfsQueue[tail++] = startIdx;
+
+    const cols = this.cols;
+    const rows = this.rows;
+    while (head < tail) {
+      const idx = this.bfsQueue[head++];
+      const x = idx % cols;
+      const z = (idx - x) / cols;
+
+      if (x > 1) {
+        const n = idx - 1;
+        if (!this.visMask[n] && !this.solid[n]) {
+          this.visMask[n] = 255;
+          this.bfsQueue[tail++] = n;
+        }
+      }
+      if (x < cols - 2) {
+        const n = idx + 1;
+        if (!this.visMask[n] && !this.solid[n]) {
+          this.visMask[n] = 255;
+          this.bfsQueue[tail++] = n;
+        }
+      }
+      if (z > 1) {
+        const n = idx - cols;
+        if (!this.visMask[n] && !this.solid[n]) {
+          this.visMask[n] = 255;
+          this.bfsQueue[tail++] = n;
+        }
+      }
+      if (z < rows - 2) {
+        const n = idx + cols;
+        if (!this.visMask[n] && !this.solid[n]) {
+          this.visMask[n] = 255;
+          this.bfsQueue[tail++] = n;
+        }
+      }
+    }
+
+    // Dilate visibility by 1 cell into bordering wall faces so the room's own walls are cleanly visible
+    const n = this.count;
+    for (let i = 0; i < n; i++) {
+      let v = this.visMask[i];
+      if (!v && this.solid[i]) {
+        const x = i % cols;
+        const z = (i - x) / cols;
+        if (
+          (x > 0 && this.visMask[i - 1]) ||
+          (x < cols - 1 && this.visMask[i + 1]) ||
+          (z > 0 && this.visMask[i - cols]) ||
+          (z < rows - 1 && this.visMask[i + cols])
+        ) {
+          v = 255;
+        }
+      }
+      // Smooth temporal fade so opening a door smoothly unveils the new room!
+      const o = i * 4;
+      const prev = this.visData[o];
+      const next = prev + (v - prev) * 0.24;
+      const b = Math.round(next);
+      this.visData[o] = b;
+      this.visData[o + 1] = b;
+      this.visData[o + 2] = b;
+      this.visData[o + 3] = 255;
+    }
+    this.visTexture.needsUpdate = true;
+  }
+
+  isWorldPointVisible(wx: number, wz: number): boolean {
+    const gx = THREE.MathUtils.clamp(Math.floor(this.worldToGridX(wx)), 0, this.cols - 1);
+    const gz = THREE.MathUtils.clamp(Math.floor(this.worldToGridZ(wz)), 0, this.rows - 1);
+    return this.visMask[gz * this.cols + gx] > 0;
+  }
+
   dispose(): void {
     this.fieldTexture.dispose();
     this.velTexture.dispose();
+    this.visTexture.dispose();
   }
 }

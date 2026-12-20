@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { RenderPipeline, WebGPURenderer } from 'three/webgpu';
-import { clamp, float, length, mix, pass, screenUV, uniform, vec2, vec3, vec4 } from 'three/tsl';
+import { PMREMGenerator, RenderPipeline, WebGPURenderer } from 'three/webgpu';
+import { clamp, dot, float, length, mix, pass, screenUV, step, uniform, vec2, vec3, vec4 } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 export interface ScalarUniform {
   value: number;
@@ -19,8 +20,11 @@ export interface WebGPUContext {
 }
 
 /**
- * Pure Three.js 0.187 WebGPU renderer with TSL RenderPipeline (HDR Bloom +
- * comedic impact-frame invert/flash + gas danger vignette). Zero WebGL fallback.
+ * Pure Three.js 0.187 WebGPU renderer with:
+ *  - Subtle dark-warehouse PMREM RoomEnvironment IBL so wet blood, brass, steel & gasoline
+ *    actually reflect crisp highlights!
+ *  - TSL RenderPipeline with HDR Bloom + high-contrast 2-frame B&W/amber comic-ink impact punch
+ *    (replacing raw RGB inversion) + danger/choke vignette.
  */
 export async function createWebGPUContext(
   canvas: HTMLCanvasElement,
@@ -46,17 +50,24 @@ export async function createWebGPUContext(
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
+  renderer.toneMappingExposure = 1.15;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   await renderer.init();
 
+  // Subtle dark-industrial PMREM IBL for realistic specular reflections on metal, puddles & gore
+  const pmrem = new PMREMGenerator(renderer);
+  const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environment = envTex;
+  scene.environmentIntensity = 0.22;
+  pmrem.dispose();
+
   const pipeline = new RenderPipeline(renderer);
   const scenePass = pass(scene, camera);
   const scenePassColor = scenePass.getTextureNode('output');
 
-  const bloomPass = bloom(scenePassColor, 0.42, 0.32, 0.78);
+  const bloomPass = bloom(scenePassColor, 0.45, 0.34, 0.72);
 
   const impactFlashUniform = uniform(0);
   const dangerVignetteUniform = uniform(0);
@@ -64,22 +75,23 @@ export async function createWebGPUContext(
 
   const centered = screenUV.sub(vec2(0.5, 0.5));
   const distFromCenter = length(centered);
-  const baseVignette = clamp(distFromCenter.mul(1.32).sub(0.32), 0.0, 1.0);
+  const baseVignette = clamp(distFromCenter.mul(1.36).sub(0.3), 0.0, 1.0);
 
   const combined = scenePassColor.add(bloomPass);
 
-  // Subtle crimson/amber danger edge vignette when LEL climbs high
-  const dangerTint = vec3(0.95, 0.14, 0.08);
-  const scanTint = vec3(0.15, 0.92, 0.85);
-  const darkened = combined.rgb.mul(float(1.0).sub(baseVignette.mul(0.34)));
-  const withDanger = mix(darkened, dangerTint, baseVignette.mul(dangerVignetteUniform).mul(0.55));
-  const withScan = mix(withDanger, scanTint, baseVignette.mul(scanPulseUniform).mul(0.24));
+  const dangerTint = vec3(0.95, 0.12, 0.08);
+  const scanTint = vec3(0.12, 0.92, 0.88);
+  const darkened = combined.rgb.mul(float(1.0).sub(baseVignette.mul(0.36)));
+  const withDanger = mix(darkened, dangerTint, baseVignette.mul(dangerVignetteUniform).mul(0.6));
+  const withScan = mix(withDanger, scanTint, baseVignette.mul(scanPulseUniform).mul(0.22));
 
-  // Comic high-contrast impact frame on explosion (crisp white/inverted flash punch)
-  const inverted = vec3(1.0, 1.0, 1.0).sub(clamp(withScan, 0.0, 1.0));
-  const comicFlash = mix(withScan, inverted.mul(1.35).add(vec3(0.22, 0.15, 0.08)), impactFlashUniform);
+  // Crisp Jackbox / anime 2-frame high-contrast comic-ink impact frame (stark ink black + hot amber-white!)
+  const luma = dot(clamp(withScan, 0.0, 1.0), vec3(0.299, 0.587, 0.114));
+  const inkBand = step(0.24, luma);
+  const comicTone = mix(vec3(0.03, 0.02, 0.04), vec3(1.15, 0.88, 0.42), inkBand);
+  const finalRgb = mix(withScan, comicTone, impactFlashUniform);
 
-  pipeline.outputNode = vec4(comicFlash, combined.a);
+  pipeline.outputNode = vec4(finalRgb, combined.a);
 
   return {
     renderer,
@@ -95,6 +107,7 @@ export async function createWebGPUContext(
       pipeline.render();
     },
     dispose(): void {
+      envTex.dispose();
       renderer.dispose();
     },
   };

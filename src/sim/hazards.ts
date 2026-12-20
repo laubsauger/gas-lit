@@ -11,7 +11,8 @@ import type {
   Vec2,
 } from '../core/types';
 import type { SeededRng } from '../core/rng';
-import type { DoorColliderSegment } from '../level/collision';
+import { hasLineOfSight, resolveCircleWorldCollision, type DoorColliderSegment } from '../level/collision';
+import type { WallRect } from '../core/types';
 import type { FluidSolver } from './fluid-solver';
 
 export interface DoorState {
@@ -56,6 +57,7 @@ export interface BoilerState {
 export interface FlourSackState {
   def: FlourSackDef;
   burst: boolean;
+  armTimer: number;
 }
 
 export interface PropaneState {
@@ -74,6 +76,7 @@ export interface PropaneState {
 export interface HazardEvents {
   doorSlammed: boolean;
   doorBlownOff: boolean;
+  doorBackblast: boolean;
   fanToggled: boolean;
   valveShut: boolean;
   boilerBurped: boolean;
@@ -135,7 +138,7 @@ export class HazardSystem {
       pressureRatio: 0,
       justBurped: false,
     }));
-    this.flourSacks = plan.flourSacks.map((def) => ({ def, burst: false }));
+    this.flourSacks = plan.flourSacks.map((def) => ({ def, burst: false, armTimer: 0 }));
     this.propaneTanks = plan.propaneTanks.map((def) => ({
       def,
       x: def.x,
@@ -157,71 +160,168 @@ export class HazardSystem {
   }
 
   /**
-   * Handles left-click slap / interaction near a door, fan switch, or leak valve.
+   * Wall-checked, nearest-first interaction for doors, fan switches, and leak valves.
+   * Opening a door into a gas-filled room unleashes a pressurized doorway back-blast gust!
    */
-  tryInteract(wx: number, wz: number, radius: number): { label: string; events: Partial<HazardEvents> } | null {
-    // 1. Check doors
+  tryInteract(
+    playerX: number,
+    playerZ: number,
+    reachRadius: number,
+    walls: readonly WallRect[],
+    fluid: FluidSolver,
+  ): { label: string; events: Partial<HazardEvents> } | null {
+    type Candidate = { dist: number; run: () => { label: string; events: Partial<HazardEvents> } };
+    const candidates: Candidate[] = [];
+
     for (let i = 0; i < this.doors.length; i++) {
       const d = this.doors[i];
       if (d.blownOff) continue;
       const midX = d.def.hingeX + Math.cos(d.angle) * d.def.width * 0.5;
       const midZ = d.def.hingeZ + Math.sin(d.angle) * d.def.width * 0.5;
-      if (Math.hypot(wx - midX, wz - midZ) <= radius + 0.9) {
-        d.isOpen = !d.isOpen;
-        d.targetAngle = d.isOpen ? d.def.openAngle : d.def.closedAngle;
-        // Kick angular velocity so slapping a door creates an instant whoosh
-        d.angularVel = (d.targetAngle - d.angle) * 7.5;
-        return { label: d.isOpen ? 'DOOR SLAMMED OPEN!' : 'DOOR SLAMMED SHUT!', events: { doorSlammed: true } };
+      const dist = Math.hypot(playerX - midX, playerZ - midZ);
+      if (dist <= reachRadius + 0.95 && hasLineOfSight(playerX, playerZ, midX, midZ, walls, [])) {
+        candidates.push({
+          dist,
+          run: () => {
+            const wasClosed = !d.isOpen;
+            d.isOpen = !d.isOpen;
+            d.targetAngle = d.isOpen ? d.def.openAngle : d.def.closedAngle;
+            d.angularVel = (d.targetAngle - d.angle) * 7.5;
+
+            let doorBackblast = false;
+            if (wasClosed) {
+              // Check gas pressure on the FAR side of the doorway: if rich, surge fumes out toward the player!
+              const toDoorX = midX - playerX;
+              const toDoorZ = midZ - playerZ;
+              const len = Math.max(0.1, Math.hypot(toDoorX, toDoorZ));
+              const farX = midX + (toDoorX / len) * 1.45;
+              const farZ = midZ + (toDoorZ / len) * 1.45;
+              const farProbe = fluid.probe(farX, farZ);
+              if (farProbe.fuel > 0.24) {
+                doorBackblast = true;
+                const pushX = -(toDoorX / len) * 14.5;
+                const pushZ = -(toDoorZ / len) * 14.5;
+                fluid.injectImpulse(midX, midZ, 2.3, pushX, pushZ);
+                fluid.injectFuel(midX - (toDoorX / len) * 0.65, midZ - (toDoorZ / len) * 0.65, 1.4, farProbe.fuel * 0.42);
+              }
+            }
+
+            return {
+              label: doorBackblast
+                ? 'BACK-BLAST! GAS SURGING OUT THE DOORWAY!'
+                : d.isOpen
+                  ? 'DOOR SLAMMED OPEN!'
+                  : 'DOOR SLAMMED SHUT!',
+              events: { doorSlammed: true, doorBackblast },
+            };
+          },
+        });
       }
     }
 
-    // 2. Check fan switches
     for (let i = 0; i < this.fans.length; i++) {
       const f = this.fans[i];
-      if (Math.hypot(wx - f.def.switchX, wz - f.def.switchZ) <= radius + 0.65) {
-        f.on = !f.on;
-        f.manualOverrideSec = 10;
-        return { label: f.on ? 'FAN BLASTING!' : 'FAN KILLED!', events: { fanToggled: true } };
+      const dist = Math.hypot(playerX - f.def.switchX, playerZ - f.def.switchZ);
+      if (dist <= reachRadius + 0.75 && hasLineOfSight(playerX, playerZ, f.def.switchX, f.def.switchZ, walls, this.doorColliders)) {
+        candidates.push({
+          dist,
+          run: () => {
+            f.on = !f.on;
+            f.manualOverrideSec = 14;
+            return {
+              label: f.on
+                ? f.def.exhaust
+                  ? 'EXHAUST FAN ON — VENTING FUMES!'
+                  : 'VENT FAN BLASTING!'
+                : 'VENT FAN OFF',
+              events: { fanToggled: true },
+            };
+          },
+        });
       }
     }
 
-    // 3. Check leak shutoff valves
     for (let i = 0; i < this.leaks.length; i++) {
       const l = this.leaks[i];
-      if (Math.hypot(wx - l.def.valveX, wz - l.def.valveZ) <= radius + 0.65) {
-        l.shutoffRemainingSec = 11;
-        return { label: 'PIPE VALVE CRANKED SHUT (11s)', events: { valveShut: true } };
+      const dist = Math.hypot(playerX - l.def.valveX, playerZ - l.def.valveZ);
+      if (dist <= reachRadius + 0.75 && hasLineOfSight(playerX, playerZ, l.def.valveX, l.def.valveZ, walls, this.doorColliders)) {
+        candidates.push({
+          dist,
+          run: () => {
+            l.shutoffRemainingSec = 14;
+            return { label: 'PIPE VALVE CRANKED SHUT (14s)', events: { valveShut: true } };
+          },
+        });
       }
     }
 
-    return null;
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => a.dist - b.dist);
+    return candidates[0].run();
   }
 
-  getNearestHint(wx: number, wz: number): string {
+  getNearestInteractable(
+    wx: number,
+    wz: number,
+    walls: readonly WallRect[],
+  ): { x: number; z: number; hint: string } | null {
+    let best: { x: number; z: number; hint: string; dist: number } | null = null;
+
     for (let i = 0; i < this.doors.length; i++) {
       const d = this.doors[i];
       if (d.blownOff) continue;
       const midX = d.def.hingeX + Math.cos(d.angle) * d.def.width * 0.5;
       const midZ = d.def.hingeZ + Math.sin(d.angle) * d.def.width * 0.5;
-      if (Math.hypot(wx - midX, wz - midZ) < 2.2) {
-        return d.isOpen ? 'LMB — SLAM DOOR SHUT' : 'LMB — KICK DOOR OPEN';
+      const dist = Math.hypot(wx - midX, wz - midZ);
+      if (dist < 2.45 && (!best || dist < best.dist) && hasLineOfSight(wx, wz, midX, midZ, walls, [])) {
+        best = {
+          x: midX,
+          z: midZ,
+          hint: d.isOpen ? 'LMB — SLAM DOOR SHUT' : 'LMB — OPEN DOOR (SNIFF FIRST!)',
+          dist,
+        };
       }
     }
     for (let i = 0; i < this.fans.length; i++) {
       const f = this.fans[i];
-      if (Math.hypot(wx - f.def.switchX, wz - f.def.switchZ) < 2.1) {
-        return f.on ? 'LMB — KILL VENT FAN' : 'LMB — CRANK VENT FAN';
+      const dist = Math.hypot(wx - f.def.switchX, wz - f.def.switchZ);
+      if (
+        dist < 2.25 &&
+        (!best || dist < best.dist) &&
+        hasLineOfSight(wx, wz, f.def.switchX, f.def.switchZ, walls, this.doorColliders)
+      ) {
+        best = {
+          x: f.def.switchX,
+          z: f.def.switchZ,
+          hint: f.on ? 'LMB — TURN VENT FAN OFF' : 'LMB — TURN EXHAUST FAN ON',
+          dist,
+        };
       }
     }
     for (let i = 0; i < this.leaks.length; i++) {
       const l = this.leaks[i];
-      if (Math.hypot(wx - l.def.valveX, wz - l.def.valveZ) < 2.1) {
-        return l.shutoffRemainingSec > 0
-          ? `VALVE SEALED (${Math.ceil(l.shutoffRemainingSec)}s)`
-          : 'LMB — SHUT GAS VALVE';
+      const dist = Math.hypot(wx - l.def.valveX, wz - l.def.valveZ);
+      if (
+        dist < 2.25 &&
+        (!best || dist < best.dist) &&
+        hasLineOfSight(wx, wz, l.def.valveX, l.def.valveZ, walls, this.doorColliders)
+      ) {
+        best = {
+          x: l.def.valveX,
+          z: l.def.valveZ,
+          hint:
+            l.shutoffRemainingSec > 0
+              ? `VALVE SEALED (${Math.ceil(l.shutoffRemainingSec)}s)`
+              : 'LMB — CRANK GAS VALVE SHUT',
+          dist,
+        };
       }
     }
-    return '';
+    return best ? { x: best.x, z: best.z, hint: best.hint } : null;
+  }
+
+  getNearestHint(wx: number, wz: number, walls: readonly WallRect[]): string {
+    return this.getNearestInteractable(wx, wz, walls)?.hint ?? '';
   }
 
   applyBlastToHazards(bx: number, bz: number, intensity: number, rng: SeededRng): boolean {
@@ -263,17 +363,18 @@ export class HazardSystem {
   }
 
   /**
-   * Disturbs flour sacks when any body sprints or flails nearby, puffing an explosive cloud!
+   * Disturbs flour sacks when sprinting/flailing nearby — arms a 0.55s cloud delay so
+   * players can actually react instead of dying on the exact trigger frame!
    */
   checkDisturbance(wx: number, wz: number, speed: number, fluid: FluidSolver): Vec2 | null {
-    if (speed < 2.8) return null;
+    if (speed < 3.4) return null;
     for (let i = 0; i < this.flourSacks.length; i++) {
       const s = this.flourSacks[i];
       if (s.burst) continue;
-      if (Math.hypot(wx - s.def.x, wz - s.def.z) < 1.35) {
+      if (Math.hypot(wx - s.def.x, wz - s.def.z) < 1.3) {
         s.burst = true;
-        fluid.injectFuel(s.def.x, s.def.z, 2.7, 1.25);
-        fluid.injectImpulse(s.def.x, s.def.z, 2.4, (s.def.x - wx) * 4, (s.def.z - wz) * 4);
+        s.armTimer = 0.55;
+        fluid.injectImpulse(s.def.x, s.def.z, 2.2, (s.def.x - wx) * 4, (s.def.z - wz) * 4);
         return { x: s.def.x, z: s.def.z };
       }
     }
@@ -283,12 +384,14 @@ export class HazardSystem {
   step(
     dt: number,
     fluid: FluidSolver,
+    walls: readonly WallRect[],
     pressureRamp: number,
     rng: SeededRng,
   ): HazardEvents {
     const events: HazardEvents = {
       doorSlammed: false,
       doorBlownOff: false,
+      doorBackblast: false,
       fanToggled: false,
       valveShut: false,
       boilerBurped: false,
@@ -337,7 +440,8 @@ export class HazardSystem {
     }
     this.syncDoorColliders();
 
-    // 2. Update fans (cycling + velocity jet / exhaust)
+    // 2. Update fans: exhaust fans PULL fumes radially inward and drain them cleanly;
+    // blower fans push strong directional airstreams across rooms!
     for (let i = 0; i < this.fans.length; i++) {
       const f = this.fans[i];
       if (f.manualOverrideSec > 0) {
@@ -351,26 +455,29 @@ export class HazardSystem {
       }
       if (f.on) {
         f.spinAngle += dt * 16;
-        fluid.injectImpulse(
-          f.def.x,
-          f.def.z,
-          f.def.radius,
-          f.def.dirX * f.def.strength * dt * 7,
-          f.def.dirZ * f.def.strength * dt * 7,
-        );
         if (f.def.exhaust) {
-          fluid.drainFuel(f.def.x, f.def.z, f.def.radius * 0.9, Math.min(0.45, dt * 3.8));
+          fluid.injectSuction(f.def.x, f.def.z, f.def.radius * 1.9, f.def.strength * dt * 8.5);
+          fluid.drainFuel(f.def.x, f.def.z, f.def.radius * 1.25, Math.min(0.65, dt * 6.5));
+        } else {
+          fluid.injectImpulse(
+            f.def.x,
+            f.def.z,
+            f.def.radius,
+            f.def.dirX * f.def.strength * dt * 8,
+            f.def.dirZ * f.def.strength * dt * 8,
+          );
         }
       }
     }
 
-    // 3. Linked air ducts transfer vapor directly from intake room to exhaust room!
+    // 3. Linked air ducts: pull inward at intake and conserve mass when exhausting to outlet!
     for (let i = 0; i < this.ducts.length; i++) {
       const duct = this.ducts[i];
-      const moved = fluid.drainFuel(duct.inX, duct.inZ, 1.5, Math.min(0.35, dt * 3.2));
-      fluid.injectImpulse(duct.inX, duct.inZ, 1.5, 0, 0);
+      fluid.injectSuction(duct.inX, duct.inZ, 2.4, duct.strength * dt * 6.0);
+      const moved = fluid.drainFuel(duct.inX, duct.inZ, 1.5, Math.min(0.32, dt * 3.0));
       if (moved > 0.001) {
-        fluid.injectFuel(duct.outX, duct.outZ, 1.7, moved * 0.55);
+        // Divide by ~42 output footprint cells so duct conserves mass instead of 26x multiplying!
+        fluid.injectFuel(duct.outX, duct.outZ, 1.65, moved / 42);
       }
       fluid.injectImpulse(
         duct.outX,
@@ -379,6 +486,17 @@ export class HazardSystem {
         duct.outDirX * duct.strength * dt * 5.5,
         duct.outDirZ * duct.strength * dt * 5.5,
       );
+    }
+
+    // 3b. Delayed flour-sack explosive cloud release (gives 0.55s reaction window!)
+    for (let i = 0; i < this.flourSacks.length; i++) {
+      const s = this.flourSacks[i];
+      if (s.burst && s.armTimer > 0) {
+        s.armTimer -= dt;
+        if (s.armTimer <= 0) {
+          fluid.injectFuel(s.def.x, s.def.z, 2.4, 0.95);
+        }
+      }
     }
 
     // 4. Gasoline puddles continuously evaporate heavy vapor
@@ -458,6 +576,16 @@ export class HazardSystem {
         p.vz = nvz;
         p.x += p.vx * dt;
         p.z += p.vz * dt;
+        // Collide rocketing propane tanks strictly against walls & closed doors!
+        const pPos = { x: p.x, z: p.z };
+        if (resolveCircleWorldCollision(pPos, 0.34, walls, this.doorColliders)) {
+          const pushX = pPos.x - p.x;
+          const pushZ = pPos.z - p.z;
+          p.x = pPos.x;
+          p.z = pPos.z;
+          if (Math.abs(pushX) > Math.abs(pushZ)) p.vx = -p.vx * 0.85;
+          else p.vz = -p.vz * 0.85;
+        }
         // Leave fiery jet trail
         fluid.injectHeat(p.x, p.z, 1.2, 1.2, 'Runaway Propane Tank', 'Spinning pressurized propane tank ignited the room');
         fluid.injectFuel(p.x, p.z, 1.1, 0.35 * dt * 8);
