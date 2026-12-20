@@ -6,12 +6,7 @@ import {
   float,
   length,
   mix,
-  mrt,
-  nodeObject,
-  normalView,
-  output,
   pass,
-  perspectiveDepthToViewZ,
   screenUV,
   step,
   uniform,
@@ -19,9 +14,6 @@ import {
   vec3,
   vec4,
 } from 'three/tsl';
-import { ao } from 'three/addons/tsl/display/GTAONode.js';
-import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
-import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
@@ -35,18 +27,17 @@ export interface WebGPUContext {
   impactFlashUniform: ScalarUniform;
   dangerVignetteUniform: ScalarUniform;
   chokeVignetteUniform: ScalarUniform;
-  focusDistanceUniform: ScalarUniform;
   resize(width: number, height: number): void;
   render(): void;
   dispose(): void;
 }
 
 /**
- * Pure Three.js 0.187 WebGPU renderer:
- *  - Fast denoised WebGPU GTAO (8 samples + edge-preserving denoise = zero patchiness, high FPS)
- *  - Subtle Diorama Tilt-Shift Depth of Field (DepthOfFieldNode focused on the play plane!)
- *  - Whisper-subtle PMREM IBL (0.018) so rooms stay genuinely dark while wet surfaces glint
- *  - HDR Bloom + 2-frame B&W/amber comic-ink impact punch + separate crimson danger & toxic-green choke vignettes
+ * Lean, high-FPS pure Three.js 0.187 WebGPU renderer:
+ *  - Single color scene pass (NO expensive MRT + GTAO + Denoise + DoF stack!)
+ *  - Capped 1.25 DPR for locked 60 FPS on Retina displays
+ *  - Whisper-subtle PMREM IBL (0.022) so dark rooms stay moody while wet concrete & brass glint
+ *  - Disciplined HDR Bloom on flames, arcs & sparks + outer-rim status vignettes + 2-frame comic impact punch
  */
 export async function createWebGPUContext(
   canvas: HTMLCanvasElement,
@@ -69,56 +60,29 @@ export async function createWebGPUContext(
     forceWebGL: false,
   });
 
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  const maxDpr = 1.25;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.02;
+  renderer.toneMappingExposure = 1.04;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   await renderer.init();
 
-  // Ultra-subtle PMREM IBL (0.018) for wet specular glints without brightening dark rooms
+  // Ultra-subtle PMREM IBL for wet concrete & rusted steel specular glints without washing out dark rooms
   const pmrem = new PMREMGenerator(renderer);
   const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environment = envTex;
-  scene.environmentIntensity = 0.018;
+  scene.environmentIntensity = 0.022;
   pmrem.dispose();
 
   const pipeline = new RenderPipeline(renderer);
   const scenePass = pass(scene, camera);
-  scenePass.setMRT(mrt({ output, normal: normalView }));
+  const sceneColor = scenePass.getTextureNode('output');
 
-  const scenePassColor = scenePass.getTextureNode('output');
-  const scenePassNormal = scenePass.getTextureNode('normal');
-  const scenePassDepth = scenePass.getTextureNode('depth');
-
-  // 1. Fast edge-preserving denoised WebGPU GTAO
-  const aoPass = ao(scenePassDepth, scenePassNormal, camera);
-  aoPass.resolutionScale = 0.5;
-  aoPass.radius.value = 0.6;
-  aoPass.scale.value = 1.15;
-  aoPass.thickness.value = 0.95;
-  aoPass.samples.value = 8;
-
-  const denoisePass = denoise(aoPass.getTextureNode(), scenePassDepth, scenePassNormal, camera);
-  denoisePass.radius.value = 3;
-  denoisePass.lumaPhi.value = 5;
-  denoisePass.depthPhi.value = 4;
-  denoisePass.normalPhi.value = 4;
-
-  const aoFactor = (nodeObject(denoisePass) as unknown as { r: ReturnType<typeof float> }).r;
-  const occludedColor = vec4(scenePassColor.rgb.mul(mix(float(0.38), float(1.0), aoFactor)), scenePassColor.a);
-
-  // 2. Subtle Diorama Tilt-Shift Depth of Field (keeps player & active room razor sharp, softly blurs edges!)
-  const focusDistanceUniform = uniform(18.6);
-  const viewZ = perspectiveDepthToViewZ(scenePassDepth, float(camera.near), float(camera.far));
-  const dofPass = nodeObject(
-    dof(occludedColor, viewZ, focusDistanceUniform, float(9.5), float(1.65)),
-  ) as unknown as typeof occludedColor;
-
-  // 3. Disciplined HDR Bloom on flames, sparks & arc flashes
-  const bloomPass = bloom(dofPass, 0.36, 0.28, 0.82);
+  // Disciplined HDR Bloom strictly on hot flames, electric arcs, sparks & explosions
+  const bloomPass = bloom(sceneColor, 0.34, 0.26, 0.85);
 
   const impactFlashUniform = uniform(0);
   const dangerVignetteUniform = uniform(0);
@@ -126,17 +90,16 @@ export async function createWebGPUContext(
 
   const centered = screenUV.sub(vec2(0.5, 0.5));
   const distFromCenter = length(centered);
-  const baseVignette = clamp(distFromCenter.mul(1.42).sub(0.26), 0.0, 1.0);
-  // Crisp outer-rim vignette for status tints so danger/choke NEVER muddies the center of the diorama!
+  const baseVignette = clamp(distFromCenter.mul(1.4).sub(0.26), 0.0, 1.0);
   const statusRim = baseVignette.mul(baseVignette).mul(baseVignette);
 
-  const combined = dofPass.add(bloomPass);
+  const combined = sceneColor.add(bloomPass);
 
   const dangerTint = vec3(0.95, 0.12, 0.06);
   const chokeTint = vec3(0.32, 0.78, 0.18);
-  const darkened = combined.rgb.mul(float(1.0).sub(baseVignette.mul(0.44)));
-  const withDanger = mix(darkened, dangerTint, statusRim.mul(dangerVignetteUniform).mul(0.48));
-  const withChoke = mix(withDanger, chokeTint, statusRim.mul(chokeVignetteUniform).mul(0.55));
+  const darkened = combined.rgb.mul(float(1.0).sub(baseVignette.mul(0.42)));
+  const withDanger = mix(darkened, dangerTint, statusRim.mul(dangerVignetteUniform).mul(0.45));
+  const withChoke = mix(withDanger, chokeTint, statusRim.mul(chokeVignetteUniform).mul(0.52));
 
   // Crisp 2-frame B&W/amber comic-ink impact punch
   const luma = dot(clamp(withChoke, 0.0, 1.0), vec3(0.299, 0.587, 0.114));
@@ -152,9 +115,8 @@ export async function createWebGPUContext(
     impactFlashUniform,
     dangerVignetteUniform,
     chokeVignetteUniform,
-    focusDistanceUniform,
     resize(width: number, height: number): void {
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
       renderer.setSize(width, height, false);
     },
     render(): void {

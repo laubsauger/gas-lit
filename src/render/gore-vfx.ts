@@ -133,13 +133,13 @@ export class GoreVfxSystem {
 
     const gibGeo = this.trackGeo(new THREE.DodecahedronGeometry(0.11, 0));
     this.gibInst = new THREE.InstancedMesh(gibGeo, mats.goreGloss, this.maxGibs);
-    this.gibInst.castShadow = true;
+    this.gibInst.castShadow = false;
     this.gibInst.frustumCulled = false;
     this.group.add(this.gibInst);
 
     const boneGeo = this.trackGeo(new THREE.CapsuleGeometry(0.04, 0.2, 4, 8));
     this.boneInst = new THREE.InstancedMesh(boneGeo, mats.boneClean, this.maxBones);
-    this.boneInst.castShadow = true;
+    this.boneInst.castShadow = false;
     this.boneInst.frustumCulled = false;
     this.group.add(this.boneInst);
 
@@ -606,6 +606,7 @@ export class GoreVfxSystem {
     walls: readonly WallRect[],
     doors: readonly DoorColliderSegment[],
     rng: SeededRng,
+    allowIgnition = true,
   ): void {
     let gibIdx = 0;
     let boneIdx = 0;
@@ -699,8 +700,8 @@ export class GoreVfxSystem {
     this.sparkInst.instanceMatrix.needsUpdate = true;
     this.activeChunkCount = gibIdx + boneIdx + sparkIdx;
 
-    this.updateFlamingProp(this.severedHand, dt, fluid, walls, doors, rng, true);
-    this.updateFlamingProp(this.tossedMatch, dt, fluid, walls, doors, rng, false);
+    this.updateFlamingProp(this.severedHand, dt, fluid, walls, doors, rng, true, allowIgnition);
+    this.updateFlamingProp(this.tossedMatch, dt, fluid, walls, doors, rng, false, allowIgnition);
 
     // Update bouncing hardhats & smoking boots with strict wall collision
     for (const d of this.iconicProps) {
@@ -752,6 +753,7 @@ export class GoreVfxSystem {
     doors: readonly DoorColliderSegment[],
     rng: SeededRng,
     bleeds: boolean,
+    allowIgnition: boolean,
   ): void {
     if (!p.active) return;
 
@@ -796,7 +798,7 @@ export class GoreVfxSystem {
 
     if (p.burnLife > 0) {
       p.light.intensity = 5.5 + Math.sin(p.burnLife * 30) * 1.2;
-      if (p.armDelay <= 0) {
+      if (allowIgnition && p.armDelay <= 0) {
         const probe = fluid.probe(p.x, p.z);
         if (probe.inFlammableWindow) {
           fluid.injectHeat(p.x, p.z, 0.55, 1.8, p.culprit, p.cause);

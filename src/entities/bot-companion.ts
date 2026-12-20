@@ -104,11 +104,15 @@ export class PartyCoworker {
       }
     }
 
+    // Bots only flip fans/valves inside already-open rooms — NEVER breach sealed doors behind the player's back!
     if (this.active && this.interactCooldown <= 0) {
-      const acted = hazards.tryInteract(this.character.x, this.character.z, 1.25, walls, fluid);
-      if (acted) {
-        this.character.triggerSlap();
-        this.interactCooldown = rng.range(4.5, 7.5);
+      const near = hazards.getNearestInteractable(this.character.x, this.character.z, walls);
+      if (near && !near.hint.includes('OPEN ')) {
+        const acted = hazards.tryInteract(this.character.x, this.character.z, 1.25, walls, fluid);
+        if (acted) {
+          this.character.triggerSlap();
+          this.interactCooldown = rng.range(5.0, 8.5);
+        }
       }
     }
 

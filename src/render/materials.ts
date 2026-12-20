@@ -337,8 +337,8 @@ export function createMaterialLibrary(): MaterialLibrary {
   );
   textures.push(burlapTex);
 
-  // REAL-TIME WEBGPU PLANAR MIRROR REFLECTION (0.35 res scale for smooth high FPS!)
-  const puddleReflection = reflector({ resolutionScale: 0.35, bounces: false });
+  // REAL-TIME WEBGPU PLANAR MIRROR REFLECTION (0.25 res scale = 2x fewer reflection pixels, silky wet look!)
+  const puddleReflection = reflector({ resolutionScale: 0.25, bounces: false });
   puddleReflection.target.rotateX(-Math.PI * 0.5);
   puddleReflection.target.position.y = 0.015;
 
@@ -362,11 +362,11 @@ export function createMaterialLibrary(): MaterialLibrary {
   puddleGas.colorNode = mix(oilBase, puddleReflection.rgb, float(0.68));
   puddleGas.emissiveNode = puddleReflection.rgb.mul(0.16);
 
-  // 2-step TSL Parallax Occlusion Mapping (POM) + Concept-A glistening damp concrete patches!
+  // 1-step TSL Parallax Occlusion Mapping (POM) + Concept-A glistening damp concrete patches (fast & crisp!)
   const floorMat = new MeshStandardNodeMaterial({
     map: floorPhotoTex,
     bumpMap: floorPhotoTex,
-    bumpScale: 0.095,
+    bumpScale: 0.09,
     roughnessMap: floorRoughTex,
     roughness: 0.86,
     metalness: 0.16,
@@ -374,12 +374,10 @@ export function createMaterialLibrary(): MaterialLibrary {
   const fUvRaw = uv();
   const fBaseUv = fUvRaw.mul(vec2(6.0, 4.0));
   const fH1 = texture(floorPhotoTex, fBaseUv).r;
-  const fPom1 = parallaxUV(fBaseUv, fH1.sub(0.5).mul(0.032));
-  const fH2 = texture(floorPhotoTex, fPom1).r;
-  const fPom2 = parallaxUV(fBaseUv, fH2.sub(0.5).mul(0.032));
+  const fPom = parallaxUV(fBaseUv, fH1.sub(0.5).mul(0.028));
   const wetWave = sin(fUvRaw.x.mul(17.0).add(cos(fUvRaw.y.mul(13.0)))).mul(cos(fUvRaw.y.mul(15.0).sub(fUvRaw.x.mul(9.0))));
   const wetPatch = smoothstep(float(0.18), float(0.68), wetWave);
-  const fColSample = texture(floorPhotoTex, fPom2);
+  const fColSample = texture(floorPhotoTex, fPom);
   floorMat.colorNode = mix(fColSample, fColSample.mul(0.72), wetPatch);
   floorMat.roughnessNode = mix(float(0.84), float(0.16), wetPatch);
 

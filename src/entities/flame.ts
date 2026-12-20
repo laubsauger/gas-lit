@@ -418,6 +418,7 @@ export class FlameEntity {
     this.innerMesh.visible = false;
     this.coronaSprite.visible = false;
     this.light.intensity = 0;
+    this.light.visible = false;
   }
 
   getTipWorldPosition(): THREE.Vector3 {
@@ -443,6 +444,7 @@ export class FlameEntity {
       this.innerMesh.visible = false;
       this.coronaSprite.visible = false;
       this.light.intensity = 0;
+      this.light.visible = false;
 
       // Smoldering ember head fades out cleanly after extinguishing with a delicate smoke curl
       if (this.smolderRemaining > 0) {
@@ -575,6 +577,7 @@ export class FlameEntity {
     );
 
     const baseIntensity = this.shielded ? 5.2 : 17.5;
+    this.light.visible = true;
     this.light.intensity =
       baseIntensity * lifeScale * (0.92 + flicker * 0.1) * (1 - this.windStress * 0.25) * (1 + this.ignitionCharge * 0.65);
     this.light.distance = this.shielded ? 4.4 : 7.2;

@@ -240,7 +240,7 @@ export class WorldBuilder {
         chunk.scale.set(0.6 + (k % 3) * 0.45, 0.35 + (k % 2) * 0.25, 0.65 + ((k + 1) % 3) * 0.38);
         chunk.rotation.set(k * 0.7, k * 1.1, k * 0.4);
         chunk.position.set(rx, 0.04, rz);
-        chunk.castShadow = true;
+        chunk.castShadow = false;
         chunk.receiveShadow = true;
         this.levelGroup.add(chunk);
       }
@@ -267,14 +267,14 @@ export class WorldBuilder {
       const capGeo = this.trackGeo(new THREE.BoxGeometry(w.w + 0.06, 0.1, w.d + 0.06));
       const cap = new THREE.Mesh(capGeo, this.mats.wallTop);
       cap.position.set(w.x, h + 0.05, w.z);
-      cap.castShadow = !isCutaway;
+      cap.castShadow = false;
       cap.receiveShadow = true;
       this.levelGroup.add(cap);
 
       const trimGeo = this.trackGeo(new THREE.BoxGeometry(w.w + 0.1, 0.18, w.d + 0.1));
       const trim = new THREE.Mesh(trimGeo, this.mats.wallTrim);
       trim.position.set(w.x, 0.09, w.z);
-      trim.castShadow = !isCutaway;
+      trim.castShadow = false;
       trim.receiveShadow = true;
       this.levelGroup.add(trim);
 
@@ -380,15 +380,12 @@ export class WorldBuilder {
         bulb.position.y = -0.1;
         fixture.add(bulb);
 
+        // Practical corner sconce WITHOUT 6-face cubemap shadow pass (saves 18-24 full-scene passes/frame!)
+        // Hero matchstick owns dynamic soft shadows; walls + 3D room shrouds keep rooms cleanly dark!
         light = new THREE.PointLight(lDef.color, 0, Math.min(4.8, lDef.distance * 0.72), 2.0);
         light.position.set(0, -0.25, 0);
-        light.castShadow = true;
-        light.shadow.mapSize.set(512, 512);
-        light.shadow.radius = 4.0;
-        light.shadow.bias = -0.0008;
-        light.shadow.normalBias = 0.02;
-        light.shadow.camera.near = 0.15;
-        light.shadow.camera.far = 5.2;
+        light.castShadow = false;
+        light.visible = false;
         fixture.add(light);
         this.levelGroup.add(fixture);
       }
@@ -1022,7 +1019,7 @@ export class WorldBuilder {
         Math.hypot(highlightPos!.x - v.centerX, highlightPos!.z - v.centerZ) < 0.7;
       for (const m of v.highlightMats) {
         m.emissive.setHex(isTargeted ? 0xf4a825 : 0x000000);
-        m.emissiveIntensity = isTargeted ? hlPulse : 0;
+        m.emissiveIntensity = isTargeted ? hlPulse * 0.22 : 0;
       }
     }
 
@@ -1275,8 +1272,10 @@ export class WorldBuilder {
       if (rv.light && rv.bulbMat) {
         if (!open) {
           rv.light.intensity = 0;
+          rv.light.visible = false;
           rv.bulbMat.emissiveIntensity = 0;
         } else {
+          rv.light.visible = true;
           const flick = rv.def.light?.flicker
             ? 0.85 + Math.sin(elapsed * 19 + i * 3) * 0.08 + (Math.sin(elapsed * 53 + i) > 0.94 ? -0.35 : 0)
             : 1.0;
