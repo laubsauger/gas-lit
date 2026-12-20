@@ -35,7 +35,6 @@ export interface WebGPUContext {
   impactFlashUniform: ScalarUniform;
   dangerVignetteUniform: ScalarUniform;
   chokeVignetteUniform: ScalarUniform;
-  scanPulseUniform: ScalarUniform;
   focusDistanceUniform: ScalarUniform;
   resize(width: number, height: number): void;
   render(): void;
@@ -124,27 +123,26 @@ export async function createWebGPUContext(
   const impactFlashUniform = uniform(0);
   const dangerVignetteUniform = uniform(0);
   const chokeVignetteUniform = uniform(0);
-  const scanPulseUniform = uniform(0);
 
   const centered = screenUV.sub(vec2(0.5, 0.5));
   const distFromCenter = length(centered);
   const baseVignette = clamp(distFromCenter.mul(1.42).sub(0.26), 0.0, 1.0);
+  // Crisp outer-rim vignette for status tints so danger/choke NEVER muddies the center of the diorama!
+  const statusRim = baseVignette.mul(baseVignette).mul(baseVignette);
 
   const combined = dofPass.add(bloomPass);
 
   const dangerTint = vec3(0.95, 0.12, 0.06);
-  const chokeTint = vec3(0.28, 0.72, 0.16);
-  const scanTint = vec3(0.12, 0.92, 0.88);
-  const darkened = combined.rgb.mul(float(1.0).sub(baseVignette.mul(0.46)));
-  const withDanger = mix(darkened, dangerTint, baseVignette.mul(dangerVignetteUniform).mul(0.58));
-  const withChoke = mix(withDanger, chokeTint, baseVignette.mul(chokeVignetteUniform).mul(0.68));
-  const withScan = mix(withChoke, scanTint, baseVignette.mul(scanPulseUniform).mul(0.18));
+  const chokeTint = vec3(0.32, 0.78, 0.18);
+  const darkened = combined.rgb.mul(float(1.0).sub(baseVignette.mul(0.44)));
+  const withDanger = mix(darkened, dangerTint, statusRim.mul(dangerVignetteUniform).mul(0.48));
+  const withChoke = mix(withDanger, chokeTint, statusRim.mul(chokeVignetteUniform).mul(0.55));
 
   // Crisp 2-frame B&W/amber comic-ink impact punch
-  const luma = dot(clamp(withScan, 0.0, 1.0), vec3(0.299, 0.587, 0.114));
+  const luma = dot(clamp(withChoke, 0.0, 1.0), vec3(0.299, 0.587, 0.114));
   const inkBand = step(0.22, luma);
   const comicTone = mix(vec3(0.02, 0.02, 0.03), vec3(1.18, 0.86, 0.38), inkBand);
-  const finalRgb = mix(withScan, comicTone, impactFlashUniform);
+  const finalRgb = mix(withChoke, comicTone, impactFlashUniform);
 
   pipeline.outputNode = vec4(finalRgb, combined.a);
 
@@ -154,7 +152,6 @@ export async function createWebGPUContext(
     impactFlashUniform,
     dangerVignetteUniform,
     chokeVignetteUniform,
-    scanPulseUniform,
     focusDistanceUniform,
     resize(width: number, height: number): void {
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));

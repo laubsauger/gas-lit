@@ -9,6 +9,7 @@ import type {
   GamePhase,
   HudSnapshot,
   RendererDiagnostics,
+  RoomZoneDef,
 } from '../core/types';
 import { ModelLibrary } from '../assets/model-library';
 import { SoundEngine } from '../audio/sound-engine';
@@ -378,12 +379,20 @@ export class TinderGame {
         );
       }
 
-      // Trigger Sniff / Scan vapor contour pulse
+      // Trigger Room-Confined Local Sniff Scan (strictly clipped to current room + ~5.2m vicinity!)
       if (snap.scanPressed && this.scanCooldown <= 0 && (this.player.alive || this.player.ghostMode)) {
         this.scanCooldown = this.scanCooldownMax;
-        this.gasVis.triggerScanPulse(this.player.x, this.player.z);
+        const room = this.findRoomAt(this.player.x, this.player.z);
+        this.gasVis.triggerScanPulse(this.player.x, this.player.z, room);
         this.sound.playSniffScan();
-        this.showBanner('SNIFF SCAN — READING VAPOR CONTOURS', 1.4);
+        const peakLocalLel = this.sampleLocalVicinityPeakLel(this.player.x, this.player.z, room);
+        if (peakLocalLel >= 0.45) {
+          this.showBanner(`SNIFF: EXPLOSIVE VAPOR NEARBY (${Math.round(peakLocalLel * 100)}% LEL)!`, 1.6);
+        } else if (peakLocalLel >= 0.18) {
+          this.showBanner('SNIFF: FAINT GASOLINE FUMES IN VICINITY', 1.4);
+        } else {
+          this.showBanner('SNIFF: LOCAL AIR CLEAR', 1.2);
+        }
       }
 
       // E = Tactical Strike OR Snuff Match (snuff to sneak safely through scanned gas in the dark!)
@@ -756,6 +765,54 @@ export class TinderGame {
     }
   }
 
+  private findRoomAt(wx: number, wz: number): RoomZoneDef | null {
+    for (const r of this.currentPlan.rooms) {
+      if (
+        wx >= r.x - r.w * 0.5 &&
+        wx <= r.x + r.w * 0.5 &&
+        wz >= r.z - r.d * 0.5 &&
+        wz <= r.z + r.d * 0.5
+      ) {
+        return r;
+      }
+    }
+    // Fallback if standing right on a doorway threshold: pick closest room center
+    let best: RoomZoneDef | null = null;
+    let bestDist = Infinity;
+    for (const r of this.currentPlan.rooms) {
+      const d = Math.hypot(wx - r.x, wz - r.z);
+      if (d < bestDist) {
+        bestDist = d;
+        best = r;
+      }
+    }
+    return best;
+  }
+
+  private sampleLocalVicinityPeakLel(wx: number, wz: number, room: RoomZoneDef | null): number {
+    const radius = 5.0;
+    let peak = this.fluid.probe(wx, wz).lelRatio;
+    const minX = room ? room.x - room.w * 0.5 : -Infinity;
+    const maxX = room ? room.x + room.w * 0.5 : Infinity;
+    const minZ = room ? room.z - room.d * 0.5 : -Infinity;
+    const maxZ = room ? room.z + room.d * 0.5 : Infinity;
+
+    for (let ring = 1; ring <= 3; ring++) {
+      const r = (ring / 3) * radius;
+      const samples = ring * 6;
+      for (let i = 0; i < samples; i++) {
+        const a = (i / samples) * Math.PI * 2;
+        const px = wx + Math.cos(a) * r;
+        const pz = wz + Math.sin(a) * r;
+        if (px < minX || px > maxX || pz < minZ || pz > maxZ) continue;
+        if (!this.fluid.isWorldPointVisible(px, pz)) continue;
+        const lel = this.fluid.probe(px, pz).lelRatio;
+        if (lel > peak) peak = lel;
+      }
+    }
+    return peak;
+  }
+
   private triggerComicFlash(): void {
     this.impactFlashVal = 1.0;
     if (this.flashOverlay) {
@@ -792,13 +849,12 @@ export class TinderGame {
 
     const tip = this.player.flame.getTipWorldPosition();
     this.gasVis.setTorchPosition(tip.x, tip.z, this.player.flame.lit);
-    const scanStrength = this.gasVis.update(realDt);
+    this.gasVis.update(realDt);
     this.gpu.impactFlashUniform.value = this.impactFlashVal;
     const chokeFactor = THREE.MathUtils.clamp(this.chokeTimer / 3.2, 0, 1);
     this.cameraRig.setSway(chokeFactor);
     this.gpu.dangerVignetteUniform.value = THREE.MathUtils.clamp((this.smoothLelPercent - 48) / 52, 0, 1);
     this.gpu.chokeVignetteUniform.value = chokeFactor;
-    this.gpu.scanPulseUniform.value = scanStrength;
 
     // Keep diorama Depth-of-Field focused cleanly on the player's action plane!
     const distToPlayer = Math.hypot(
@@ -883,7 +939,7 @@ export class TinderGame {
         this.loop.setPaused(paused);
       },
       triggerScan: () => {
-        this.gasVis.triggerScanPulse(this.player.x, this.player.z);
+        this.gasVis.triggerScanPulse(this.player.x, this.player.z, this.findRoomAt(this.player.x, this.player.z));
       },
       triggerExplosion: () => {
         this.fluid.injectBlast(
@@ -906,7 +962,7 @@ export class TinderGame {
           this.player.x = -5.6;
           this.player.z = 3.2;
           this.cameraRig.snapTo(this.player.x, this.player.z);
-          this.gasVis.triggerScanPulse(this.player.x, this.player.z);
+          this.gasVis.triggerScanPulse(this.player.x, this.player.z, this.findRoomAt(this.player.x, this.player.z));
           for (let i = 0; i < 15; i++) this.stepSim(1 / 60, i / 60);
         } else if (state === 'explosion') {
           this.mode = 'party';
