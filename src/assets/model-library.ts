@@ -95,6 +95,9 @@ export class ModelLibrary {
           clonedMat.color.setHex(suitHex);
         } else if (clonedMat.name.startsWith('Hardhat')) {
           clonedMat.color.setHex(hatHex);
+        } else if (clonedMat.name.startsWith('HiVis')) {
+          // Kill dark-room glow so workers don't look weirdly emissive in pitch blackness!
+          clonedMat.emissiveIntensity = 0.03;
         }
         obj.material = clonedMat;
         tintableMaterials.push(clonedMat);

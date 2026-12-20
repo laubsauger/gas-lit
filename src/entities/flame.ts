@@ -99,15 +99,18 @@ export class FlameEntity {
     this.haloMesh.position.set(0, 0.12, 0.41);
     this.stickPivot.add(this.haloMesh);
 
-    this.light = new THREE.PointLight(0xff9b3d, 22, 11.8, 1.72);
-    this.light.position.set(0, 0.45, 0.41);
+    // Tight, moody Concept-A firelight pool (~5.8m radius) with soft 512x512 cubemap shadows
+    // (16x faster than 2048x2048 while shadow.radius = 4.2 gives lush soft firelight penumbras!)
+    this.light = new THREE.PointLight(0xff9234, 15.5, 6.2, 2.0);
+    this.light.position.set(0, 0.48, 0.38);
     this.light.castShadow = castShadow;
     if (castShadow) {
-      this.light.shadow.mapSize.set(2048, 2048);
-      this.light.shadow.bias = -0.0004;
-      this.light.shadow.normalBias = 0.035;
-      this.light.shadow.camera.near = 0.18;
-      this.light.shadow.camera.far = 12.2;
+      this.light.shadow.mapSize.set(512, 512);
+      this.light.shadow.radius = 4.2;
+      this.light.shadow.bias = -0.0008;
+      this.light.shadow.normalBias = 0.018;
+      this.light.shadow.camera.near = 0.12;
+      this.light.shadow.camera.far = 6.5;
     }
     this.stickPivot.add(this.light);
 
@@ -261,10 +264,11 @@ export class FlameEntity {
     );
 
     // Dynamic shadow-casting torchlight (shrinks tight when cupped with RMB, shifts vivid blue on clutch!)
-    const baseIntensity = this.shielded ? 6.8 : 24.0;
+    // Tight intimate matchstick pool (carves warm golden pool out of dark room, NOT lighting the whole warehouse!)
+    const baseIntensity = this.shielded ? 4.8 : 15.5;
     this.light.intensity =
-      baseIntensity * lifeScale * (0.9 + flicker * 0.12) * (1 - this.windStress * 0.3) * (1 + this.ignitionCharge * 0.7);
-    this.light.distance = this.shielded ? 6.2 : 12.0;
+      baseIntensity * lifeScale * (0.92 + flicker * 0.1) * (1 - this.windStress * 0.25) * (1 + this.ignitionCharge * 0.65);
+    this.light.distance = this.shielded ? 4.2 : 6.4;
     this.light.color.setRGB(
       1.0 - gasExcite * 0.55,
       0.62 + gasExcite * 0.26,

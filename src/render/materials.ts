@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MeshPhysicalNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
-import { color, cos, float, mix, reflector, sin, time, uv, vec3 } from 'three/tsl';
+import { color, cos, float, mix, parallaxUV, reflector, sin, texture, time, uv, vec2, vec3 } from 'three/tsl';
 
 export interface MaterialLibrary {
   floor: MeshStandardNodeMaterial;
@@ -337,8 +337,8 @@ export function createMaterialLibrary(): MaterialLibrary {
   );
   textures.push(burlapTex);
 
-  // REAL-TIME WEBGPU PLANAR MIRROR REFLECTION on organic wet gasoline spills (matches Concept A!)
-  const puddleReflection = reflector({ resolutionScale: 0.5, bounces: false });
+  // REAL-TIME WEBGPU PLANAR MIRROR REFLECTION (0.35 res scale for smooth high FPS!)
+  const puddleReflection = reflector({ resolutionScale: 0.35, bounces: false });
   puddleReflection.target.rotateX(-Math.PI * 0.5);
   puddleReflection.target.position.y = 0.015;
 
@@ -359,26 +359,41 @@ export function createMaterialLibrary(): MaterialLibrary {
   const darkBase = color(0x05070a);
   const subtleOil = vec3(oilR.mul(0.11), oilG.mul(0.13), oilB.mul(0.18));
   const oilBase = mix(darkBase, subtleOil, float(0.08));
-  // Blend real-time planar mirror reflections right into the dark glossy gasoline surface!
   puddleGas.colorNode = mix(oilBase, puddleReflection.rgb, float(0.68));
-  puddleGas.emissiveNode = puddleReflection.rgb.mul(0.18);
+  puddleGas.emissiveNode = puddleReflection.rgb.mul(0.16);
+
+  // 2-step TSL Parallax Occlusion Mapping (POM) for real 3D concrete tile grout & chip depth!
+  const floorMat = new MeshStandardNodeMaterial({
+    map: floorPhotoTex,
+    bumpMap: floorPhotoTex,
+    bumpScale: 0.085,
+    roughnessMap: floorRoughTex,
+    roughness: 0.84,
+    metalness: 0.14,
+  });
+  const fBaseUv = uv().mul(vec2(6.0, 4.0));
+  const fH1 = texture(floorPhotoTex, fBaseUv).r;
+  const fPom1 = parallaxUV(fBaseUv, fH1.sub(0.5).mul(0.028));
+  const fH2 = texture(floorPhotoTex, fPom1).r;
+  const fPom2 = parallaxUV(fBaseUv, fH2.sub(0.5).mul(0.028));
+  floorMat.colorNode = texture(floorPhotoTex, fPom2);
+
+  // 2-step TSL Parallax Occlusion Mapping on damp concrete bunker walls (tie-rod holes + seams pop in 3D!)
+  const wallMat = new MeshStandardNodeMaterial({
+    map: wallPhotoTex,
+    bumpMap: wallPhotoTex,
+    bumpScale: 0.075,
+    roughness: 0.8,
+    metalness: 0.08,
+  });
+  const wBaseUv = uv().mul(vec2(3.0, 1.0));
+  const wH1 = texture(wallPhotoTex, wBaseUv).r;
+  const wPom = parallaxUV(wBaseUv, wH1.sub(0.5).mul(0.02));
+  wallMat.colorNode = texture(wallPhotoTex, wPom);
 
   const materials = {
-    floor: new MeshStandardNodeMaterial({
-      map: floorPhotoTex,
-      bumpMap: floorPhotoTex,
-      bumpScale: 0.065,
-      roughnessMap: floorRoughTex,
-      roughness: 0.82,
-      metalness: 0.14,
-    }),
-    wallBody: new MeshStandardNodeMaterial({
-      map: wallPhotoTex,
-      bumpMap: wallPhotoTex,
-      bumpScale: 0.055,
-      roughness: 0.78,
-      metalness: 0.1,
-    }),
+    floor: floorMat,
+    wallBody: wallMat,
     wallTop: new MeshStandardNodeMaterial({
       map: floorPhotoTex,
       color: 0x3b3d3e,
@@ -456,9 +471,9 @@ export function createMaterialLibrary(): MaterialLibrary {
       metalness: 0.58,
     }),
     coneOrange: new MeshStandardNodeMaterial({
-      color: 0xff6b1a,
-      roughness: 0.42,
-      metalness: 0.08,
+      color: 0xb84614,
+      roughness: 0.62,
+      metalness: 0.04,
     }),
     puddleGas,
     exitGlow: new MeshStandardNodeMaterial({

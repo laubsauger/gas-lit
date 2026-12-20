@@ -69,16 +69,13 @@ interface IconicDebris {
 export class GoreVfxSystem {
   readonly group = new THREE.Group();
 
-  private readonly worldWidth: number;
-  private readonly worldDepth: number;
-
-  private readonly decalCanvas: HTMLCanvasElement;
-  private readonly decalCtx: CanvasRenderingContext2D;
-  private readonly decalTexture: THREE.CanvasTexture;
-  private readonly decalMesh: THREE.Mesh;
-  private readonly decalMat: MeshPhysicalNodeMaterial;
-  private decalDirty = false;
-  private decalUploadTimer = 0;
+  private readonly decalPool: THREE.Mesh[] = [];
+  private readonly bloodTextures: THREE.CanvasTexture[] = [];
+  private readonly scorchTexture: THREE.CanvasTexture;
+  private readonly flourTexture: THREE.CanvasTexture;
+  private readonly decalGeo: THREE.PlaneGeometry;
+  private nextDecalIdx = 0;
+  private readonly maxDecals = 28;
 
   private readonly maxGibs = 56;
   private readonly maxBones = 24;
@@ -100,37 +97,34 @@ export class GoreVfxSystem {
 
   activeChunkCount = 0;
 
-  constructor(worldWidth: number, worldDepth: number, mats: MaterialLibrary) {
-    this.worldWidth = worldWidth;
-    this.worldDepth = worldDepth;
+  constructor(_worldWidth: number, _worldDepth: number, mats: MaterialLibrary) {
 
-    // 512x340 persistent crime-scene floor canvas (4x faster GPU uploads, crisp decals)
-    this.decalCanvas = document.createElement('canvas');
-    this.decalCanvas.width = 512;
-    this.decalCanvas.height = 340;
-    const ctx = this.decalCanvas.getContext('2d');
-    if (!ctx) throw new Error('Failed to create 2D context for crime-scene decal canvas');
-    this.decalCtx = ctx;
+    // High-resolution 512x512 crisp wet blood & scorch decal quads (~2mm resolution, ZERO 5cm pixel grit!)
+    this.bloodTextures.push(this.createHighResBloodTex(11), this.createHighResBloodTex(29));
+    this.scorchTexture = this.createHighResScorchTex();
+    this.flourTexture = this.createHighResFlourTex();
+    this.decalGeo = this.trackGeo(new THREE.PlaneGeometry(1, 1));
 
-    this.decalTexture = new THREE.CanvasTexture(this.decalCanvas);
-    this.decalTexture.colorSpace = THREE.SRGBColorSpace;
-    this.decalTexture.anisotropy = 4;
-
-    this.decalMat = new MeshPhysicalNodeMaterial({
-      map: this.decalTexture,
-      transparent: true,
-      depthWrite: false,
-      roughness: 0.16,
-      metalness: 0.05,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.1,
-    });
-    const decalGeo = this.trackGeo(new THREE.PlaneGeometry(worldWidth, worldDepth));
-    this.decalMesh = new THREE.Mesh(decalGeo, this.decalMat);
-    this.decalMesh.rotation.x = -Math.PI * 0.5;
-    this.decalMesh.position.y = 0.016;
-    this.decalMesh.renderOrder = 3;
-    this.group.add(this.decalMesh);
+    for (let i = 0; i < this.maxDecals; i++) {
+      const mat = this.trackMat(
+        new MeshPhysicalNodeMaterial({
+          map: this.bloodTextures[i % this.bloodTextures.length],
+          transparent: true,
+          depthWrite: false,
+          roughness: 0.08,
+          metalness: 0.06,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.05,
+        }),
+      );
+      const mesh = new THREE.Mesh(this.decalGeo, mat);
+      mesh.rotation.x = -Math.PI * 0.5;
+      mesh.position.y = 0.017 + i * 0.0004;
+      mesh.visible = false;
+      mesh.renderOrder = 4;
+      this.group.add(mesh);
+      this.decalPool.push(mesh);
+    }
 
     const gibGeo = this.trackGeo(new THREE.DodecahedronGeometry(0.11, 0));
     this.gibInst = new THREE.InstancedMesh(gibGeo, mats.goreGloss, this.maxGibs);
@@ -276,10 +270,97 @@ export class GoreVfxSystem {
     this.sparkInst.instanceMatrix.needsUpdate = true;
   }
 
+  private createHighResBloodTex(seedVal: number): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 512;
+    const ctx = c.getContext('2d')!;
+    let s = seedVal * 9973;
+    const rand = () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+
+    // Deep glossy arterial crimson organic core pool
+    const cx = 256;
+    const cy = 256;
+    const g = ctx.createRadialGradient(cx, cy, 14, cx, cy, 138);
+    g.addColorStop(0, 'rgba(92, 3, 10, 0.98)');
+    g.addColorStop(0.55, 'rgba(138, 8, 18, 0.94)');
+    g.addColorStop(0.88, 'rgba(122, 6, 14, 0.72)');
+    g.addColorStop(1, 'rgba(110, 4, 12, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    for (let i = 0; i <= 32; i++) {
+      const a = (i / 32) * Math.PI * 2;
+      const r = 95 + Math.sin(a * 4 + seedVal) * 24 + Math.cos(a * 7 - seedVal) * 14;
+      const px = cx + Math.cos(a) * r;
+      const py = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp tapered arterial streaks & organic glossy satellite droplets
+    for (let i = 0; i < 24; i++) {
+      const a = rand() * Math.PI * 2;
+      const dist = 70 + rand() * 145;
+      const bx = cx + Math.cos(a) * dist;
+      const by = cy + Math.sin(a) * dist;
+      const rx = 5 + rand() * 20;
+      const ry = 3 + rand() * 10;
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(158, 10, 20, 0.92)' : 'rgba(98, 4, 11, 0.96)';
+      ctx.beginPath();
+      ctx.ellipse(bx, by, rx, ry, a, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  private createHighResScorchTex(): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 512;
+    const ctx = c.getContext('2d')!;
+    const g = ctx.createRadialGradient(256, 256, 18, 256, 256, 235);
+    g.addColorStop(0, 'rgba(6, 5, 7, 0.94)');
+    g.addColorStop(0.5, 'rgba(16, 12, 11, 0.65)');
+    g.addColorStop(1, 'rgba(16, 12, 11, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 512, 512);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  private createHighResFlourTex(): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d')!;
+    const g = ctx.createRadialGradient(128, 128, 12, 128, 128, 120);
+    g.addColorStop(0, 'rgba(235, 228, 210, 0.62)');
+    g.addColorStop(1, 'rgba(235, 228, 210, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 256);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
   clearPersistentCrimeScene(): void {
-    this.decalCtx.clearRect(0, 0, this.decalCanvas.width, this.decalCanvas.height);
-    this.decalTexture.needsUpdate = true;
-    this.decalDirty = false;
+    for (const d of this.decalPool) {
+      d.visible = false;
+    }
+    this.nextDecalIdx = 0;
   }
 
   clearTransientParticles(): void {
@@ -296,78 +377,40 @@ export class GoreVfxSystem {
     this.hideAllInstances();
   }
 
-  private worldToCanvas(wx: number, wz: number): { cx: number; cy: number } {
-    const u = (wx + this.worldWidth * 0.5) / this.worldWidth;
-    const v = (wz + this.worldDepth * 0.5) / this.worldDepth;
-    return {
-      cx: u * this.decalCanvas.width,
-      cy: v * this.decalCanvas.height,
-    };
+  private placeDecal(
+    wx: number,
+    wz: number,
+    sizeWorld: number,
+    tex: THREE.CanvasTexture,
+    roughness: number,
+    clearcoat: number,
+    rotZ: number,
+  ): void {
+    const mesh = this.decalPool[this.nextDecalIdx];
+    this.nextDecalIdx = (this.nextDecalIdx + 1) % this.maxDecals;
+    const mat = mesh.material as MeshPhysicalNodeMaterial;
+    mat.map = tex;
+    mat.roughness = roughness;
+    mat.clearcoat = clearcoat;
+    mat.needsUpdate = true;
+    mesh.position.x = wx;
+    mesh.position.z = wz;
+    mesh.rotation.z = rotZ;
+    mesh.scale.set(sizeWorld, sizeWorld, 1);
+    mesh.visible = true;
   }
 
   stampScorchCrater(wx: number, wz: number, radiusWorld: number, rng: SeededRng): void {
-    const { cx, cy } = this.worldToCanvas(wx, wz);
-    const rPx = (radiusWorld / this.worldWidth) * this.decalCanvas.width;
-    const ctx = this.decalCtx;
-
-    const grad = ctx.createRadialGradient(cx, cy, rPx * 0.1, cx, cy, rPx);
-    grad.addColorStop(0, 'rgba(8, 8, 10, 0.88)');
-    grad.addColorStop(0.55, 'rgba(20, 15, 14, 0.52)');
-    grad.addColorStop(1, 'rgba(20, 15, 14, 0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(cx, cy, rPx, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = 'rgba(10, 8, 10, 0.55)';
-    for (let i = 0; i < 8; i++) {
-      const a = rng.range(0, Math.PI * 2);
-      const len = rPx * rng.range(0.55, 1.05);
-      ctx.lineWidth = rng.range(1.5, 3.5);
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(cx + Math.cos(a) * len, cy + Math.sin(a) * len);
-      ctx.stroke();
-    }
-    this.decalDirty = true;
+    this.placeDecal(wx, wz, radiusWorld * 1.65, this.scorchTexture, 0.94, 0.0, rng.range(0, Math.PI * 2));
   }
 
-  stampBloodSplatter(wx: number, wz: number, radiusWorld: number, rng: SeededRng, streakDirX = 0, streakDirZ = 0): void {
-    const { cx, cy } = this.worldToCanvas(wx, wz);
-    const rPx = Math.max(4, (radiusWorld / this.worldWidth) * this.decalCanvas.width);
-    const ctx = this.decalCtx;
-
-    ctx.fillStyle = 'rgba(138, 8, 18, 0.88)';
-    ctx.beginPath();
-    ctx.arc(cx, cy, rPx * 0.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    for (let i = 0; i < 7; i++) {
-      const ang = rng.range(0, Math.PI * 2);
-      const dist = rPx * rng.range(0.3, 1.15);
-      const bx = cx + Math.cos(ang) * dist + streakDirX * rPx * 0.5;
-      const by = cy + Math.sin(ang) * dist + streakDirZ * rPx * 0.5;
-      const dr = rPx * rng.range(0.08, 0.24);
-      ctx.fillStyle = i % 3 === 0 ? 'rgba(182, 14, 24, 0.85)' : 'rgba(115, 5, 14, 0.9)';
-      ctx.beginPath();
-      ctx.ellipse(bx, by, dr * 1.35, dr * 0.75, ang, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    this.decalDirty = true;
+  stampBloodSplatter(wx: number, wz: number, radiusWorld: number, rng: SeededRng, _streakDirX = 0, _streakDirZ = 0): void {
+    const tex = this.bloodTextures[rng.int(0, this.bloodTextures.length - 1)];
+    this.placeDecal(wx, wz, Math.max(0.55, radiusWorld * 1.75), tex, 0.07, 1.0, rng.range(0, Math.PI * 2));
   }
 
   stampFlourRing(wx: number, wz: number, radiusWorld: number): void {
-    const { cx, cy } = this.worldToCanvas(wx, wz);
-    const rPx = (radiusWorld / this.worldWidth) * this.decalCanvas.width;
-    const ctx = this.decalCtx;
-    const g = ctx.createRadialGradient(cx, cy, rPx * 0.1, cx, cy, rPx);
-    g.addColorStop(0, 'rgba(240, 232, 212, 0.58)');
-    g.addColorStop(1, 'rgba(240, 232, 212, 0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(cx, cy, rPx, 0, Math.PI * 2);
-    ctx.fill();
-    this.decalDirty = true;
+    this.placeDecal(wx, wz, radiusWorld * 1.5, this.flourTexture, 0.95, 0.0, 0);
   }
 
   launchTossedMatch(x: number, z: number, dirX: number, dirZ: number): void {
@@ -672,16 +715,6 @@ export class GoreVfxSystem {
       d.mesh.position.set(d.x, d.y, d.z);
       d.mesh.rotation.set(d.rx, d.ry, 0);
     }
-
-    // Throttle GPU decal upload to max 15Hz to eliminate explosion frame hitches
-    if (this.decalDirty) {
-      this.decalUploadTimer -= dt;
-      if (this.decalUploadTimer <= 0) {
-        this.decalTexture.needsUpdate = true;
-        this.decalDirty = false;
-        this.decalUploadTimer = 0.065;
-      }
-    }
   }
 
   private updateFlamingProp(
@@ -766,8 +799,9 @@ export class GoreVfxSystem {
   }
 
   dispose(): void {
-    this.decalTexture.dispose();
-    this.decalMat.dispose();
+    for (const t of this.bloodTextures) t.dispose();
+    this.scorchTexture.dispose();
+    this.flourTexture.dispose();
     for (const g of this.ownedGeo) g.dispose();
     for (const m of this.ownedMat) m.dispose();
   }

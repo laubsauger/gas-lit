@@ -11,6 +11,7 @@ import {
   normalView,
   output,
   pass,
+  perspectiveDepthToViewZ,
   screenUV,
   step,
   uniform,
@@ -20,6 +21,7 @@ import {
 } from 'three/tsl';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
+import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
@@ -32,17 +34,20 @@ export interface WebGPUContext {
   pipeline: RenderPipeline;
   impactFlashUniform: ScalarUniform;
   dangerVignetteUniform: ScalarUniform;
+  chokeVignetteUniform: ScalarUniform;
   scanPulseUniform: ScalarUniform;
+  focusDistanceUniform: ScalarUniform;
   resize(width: number, height: number): void;
   render(): void;
   dispose(): void;
 }
 
 /**
- * Pure Three.js 0.187 WebGPU renderer with:
- *  - Real-time WebGPU Ground-Truth Ambient Occlusion (GTAO) from MRT normalView + depth
- *  - Ultra-subtle PMREM IBL (0.028) for glossy wet speculars WITHOUT washing out darkness!
- *  - HDR Bloom + 2-frame B&W/amber comic-ink blast impact flash + danger vignette.
+ * Pure Three.js 0.187 WebGPU renderer:
+ *  - Fast denoised WebGPU GTAO (8 samples + edge-preserving denoise = zero patchiness, high FPS)
+ *  - Subtle Diorama Tilt-Shift Depth of Field (DepthOfFieldNode focused on the play plane!)
+ *  - Whisper-subtle PMREM IBL (0.018) so rooms stay genuinely dark while wet surfaces glint
+ *  - HDR Bloom + 2-frame B&W/amber comic-ink impact punch + separate crimson danger & toxic-green choke vignettes
  */
 export async function createWebGPUContext(
   canvas: HTMLCanvasElement,
@@ -65,21 +70,20 @@ export async function createWebGPUContext(
     forceWebGL: false,
   });
 
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.06;
+  renderer.toneMappingExposure = 1.02;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   await renderer.init();
 
-  // Whisper-subtle PMREM IBL: lets clearcoat gasoline puddles, wet blood & brass pipes
-  // catch realistic specular reflections while keeping unlit rooms genuinely PITCH DARK!
+  // Ultra-subtle PMREM IBL (0.018) for wet specular glints without brightening dark rooms
   const pmrem = new PMREMGenerator(renderer);
   const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environment = envTex;
-  scene.environmentIntensity = 0.028;
+  scene.environmentIntensity = 0.018;
   pmrem.dispose();
 
   const pipeline = new RenderPipeline(renderer);
@@ -90,40 +94,51 @@ export async function createWebGPUContext(
   const scenePassNormal = scenePass.getTextureNode('normal');
   const scenePassDepth = scenePass.getTextureNode('depth');
 
-  // Real-time WebGPU GTAO + Denoise (eliminates patchy wall noise while keeping crisp crevice AO!)
+  // 1. Fast edge-preserving denoised WebGPU GTAO
   const aoPass = ao(scenePassDepth, scenePassNormal, camera);
   aoPass.resolutionScale = 0.5;
-  aoPass.radius.value = 0.65;
+  aoPass.radius.value = 0.6;
   aoPass.scale.value = 1.15;
-  aoPass.thickness.value = 1.0;
-  aoPass.samples.value = 16;
+  aoPass.thickness.value = 0.95;
+  aoPass.samples.value = 8;
 
   const denoisePass = denoise(aoPass.getTextureNode(), scenePassDepth, scenePassNormal, camera);
-  denoisePass.radius.value = 4;
+  denoisePass.radius.value = 3;
   denoisePass.lumaPhi.value = 5;
   denoisePass.depthPhi.value = 4;
   denoisePass.normalPhi.value = 4;
 
   const aoFactor = (nodeObject(denoisePass) as unknown as { r: ReturnType<typeof float> }).r;
-  const occludedColor = vec4(scenePassColor.rgb.mul(mix(float(0.42), float(1.0), aoFactor)), scenePassColor.a);
+  const occludedColor = vec4(scenePassColor.rgb.mul(mix(float(0.38), float(1.0), aoFactor)), scenePassColor.a);
 
-  const bloomPass = bloom(occludedColor, 0.42, 0.32, 0.76);
+  // 2. Subtle Diorama Tilt-Shift Depth of Field (keeps player & active room razor sharp, softly blurs edges!)
+  const focusDistanceUniform = uniform(18.6);
+  const viewZ = perspectiveDepthToViewZ(scenePassDepth, float(camera.near), float(camera.far));
+  const dofPass = nodeObject(
+    dof(occludedColor, viewZ, focusDistanceUniform, float(9.5), float(1.65)),
+  ) as unknown as typeof occludedColor;
+
+  // 3. Disciplined HDR Bloom on flames, sparks & arc flashes
+  const bloomPass = bloom(dofPass, 0.36, 0.28, 0.82);
 
   const impactFlashUniform = uniform(0);
   const dangerVignetteUniform = uniform(0);
+  const chokeVignetteUniform = uniform(0);
   const scanPulseUniform = uniform(0);
 
   const centered = screenUV.sub(vec2(0.5, 0.5));
   const distFromCenter = length(centered);
-  const baseVignette = clamp(distFromCenter.mul(1.38).sub(0.28), 0.0, 1.0);
+  const baseVignette = clamp(distFromCenter.mul(1.42).sub(0.26), 0.0, 1.0);
 
-  const combined = occludedColor.add(bloomPass);
+  const combined = dofPass.add(bloomPass);
 
-  const dangerTint = vec3(0.95, 0.12, 0.08);
+  const dangerTint = vec3(0.95, 0.12, 0.06);
+  const chokeTint = vec3(0.28, 0.72, 0.16);
   const scanTint = vec3(0.12, 0.92, 0.88);
-  const darkened = combined.rgb.mul(float(1.0).sub(baseVignette.mul(0.42)));
-  const withDanger = mix(darkened, dangerTint, baseVignette.mul(dangerVignetteUniform).mul(0.6));
-  const withScan = mix(withDanger, scanTint, baseVignette.mul(scanPulseUniform).mul(0.2));
+  const darkened = combined.rgb.mul(float(1.0).sub(baseVignette.mul(0.46)));
+  const withDanger = mix(darkened, dangerTint, baseVignette.mul(dangerVignetteUniform).mul(0.58));
+  const withChoke = mix(withDanger, chokeTint, baseVignette.mul(chokeVignetteUniform).mul(0.68));
+  const withScan = mix(withChoke, scanTint, baseVignette.mul(scanPulseUniform).mul(0.18));
 
   // Crisp 2-frame B&W/amber comic-ink impact punch
   const luma = dot(clamp(withScan, 0.0, 1.0), vec3(0.299, 0.587, 0.114));
@@ -138,9 +153,11 @@ export async function createWebGPUContext(
     pipeline,
     impactFlashUniform,
     dangerVignetteUniform,
+    chokeVignetteUniform,
     scanPulseUniform,
+    focusDistanceUniform,
     resize(width: number, height: number): void {
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       renderer.setSize(width, height, false);
     },
     render(): void {

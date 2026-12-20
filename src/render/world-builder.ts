@@ -298,8 +298,15 @@ export class WorldBuilder {
         bulb.position.y = -0.1;
         fixture.add(bulb);
 
-        light = new THREE.PointLight(lDef.color, 0, lDef.distance, 1.7);
+        light = new THREE.PointLight(lDef.color, 0, Math.min(4.8, lDef.distance * 0.72), 2.0);
         light.position.set(0, -0.25, 0);
+        light.castShadow = true;
+        light.shadow.mapSize.set(512, 512);
+        light.shadow.radius = 4.0;
+        light.shadow.bias = -0.0008;
+        light.shadow.normalBias = 0.02;
+        light.shadow.camera.near = 0.15;
+        light.shadow.camera.far = 5.2;
         fixture.add(light);
         this.levelGroup.add(fixture);
       }
@@ -960,7 +967,7 @@ export class WorldBuilder {
           const flick = rv.def.light?.flicker
             ? 0.85 + Math.sin(elapsed * 19 + i * 3) * 0.08 + (Math.sin(elapsed * 53 + i) > 0.94 ? -0.35 : 0)
             : 1.0;
-          rv.light.intensity = rv.baseIntensity * Math.max(0.2, flick) * (1 - rv.opacity);
+          rv.light.intensity = rv.baseIntensity * 0.65 * Math.max(0.2, flick) * (1 - rv.opacity);
           rv.bulbMat.emissiveIntensity = 2.8 * Math.max(0.2, flick);
         }
       }

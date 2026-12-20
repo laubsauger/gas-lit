@@ -26,6 +26,7 @@ import { WorldBuilder } from '../render/world-builder';
 import { FluidSolver } from '../sim/fluid-solver';
 import { HazardSystem } from '../sim/hazards';
 import { HudController } from '../ui/hud';
+import { WorldIconsSystem } from '../ui/world-icons';
 
 const DEATH_HEADLINES = [
   'OSHA INCIDENT #409',
@@ -81,6 +82,7 @@ export class TinderGame {
   private readonly gasVis: GasVisualizer;
   private readonly airflowLines: AirflowLinesSystem;
   private readonly gore: GoreVfxSystem;
+  private readonly worldIcons = new WorldIconsSystem();
   private readonly sound = new SoundEngine();
   private readonly input: InputController;
   private readonly hud: HudController;
@@ -142,6 +144,7 @@ export class TinderGame {
     this.scene.add(this.gasVis.group);
     this.scene.add(this.airflowLines.group);
     this.scene.add(this.gore.group);
+    this.scene.add(this.worldIcons.group);
 
     this.player = new WorkerCharacter({
       name: 'YOU',
@@ -278,6 +281,7 @@ export class TinderGame {
 
     this.hazards.loadFloorplan(this.currentPlan);
     this.world.buildFloorplan(this.currentPlan, this.hazards);
+    this.worldIcons.rebuildForLevel(this.hazards);
 
     this.gore.clearTransientParticles();
     if (clearCrimeScene) {
@@ -337,6 +341,7 @@ export class TinderGame {
       return;
     }
 
+    this.worldIcons.group.visible = this.phase !== 'title';
     if (this.phase === 'title') {
       this.hazards.step(dt * 0.5, this.fluid, this.currentPlan.walls, 0.85, this.rng);
       this.fluid.step(dt * 0.5);
@@ -615,6 +620,16 @@ export class TinderGame {
       this.fluid,
       { x: this.player.x, z: this.player.z },
     );
+    this.worldIcons.update(
+      elapsed,
+      this.player.x,
+      this.player.z,
+      this.player.alive && this.phase === 'playing',
+      THREE.MathUtils.clamp(this.chokeTimer / 3.0, 0, 1),
+      this.player.flame.ignitionCharge,
+      this.hazards,
+      this.fluid,
+    );
 
     // Continuous fluid-driven audio (gas hiss + Geiger LEL clicks)
     this.sound.updateContinuous(dt, this.smoothLelPercent / 100, this.phase === 'playing', this.rng);
@@ -781,11 +796,17 @@ export class TinderGame {
     this.gpu.impactFlashUniform.value = this.impactFlashVal;
     const chokeFactor = THREE.MathUtils.clamp(this.chokeTimer / 3.2, 0, 1);
     this.cameraRig.setSway(chokeFactor);
-    this.gpu.dangerVignetteUniform.value = Math.max(
-      THREE.MathUtils.clamp((this.smoothLelPercent - 48) / 52, 0, 1),
-      chokeFactor,
-    );
+    this.gpu.dangerVignetteUniform.value = THREE.MathUtils.clamp((this.smoothLelPercent - 48) / 52, 0, 1);
+    this.gpu.chokeVignetteUniform.value = chokeFactor;
     this.gpu.scanPulseUniform.value = scanStrength;
+
+    // Keep diorama Depth-of-Field focused cleanly on the player's action plane!
+    const distToPlayer = Math.hypot(
+      this.cameraRig.camera.position.x - this.player.x,
+      this.cameraRig.camera.position.y - 0.6,
+      this.cameraRig.camera.position.z - this.player.z,
+    );
+    this.gpu.focusDistanceUniform.value = distToPlayer;
 
     this.cameraRig.update(
       realDt,
@@ -933,6 +954,7 @@ export class TinderGame {
     this.gasVis.dispose();
     this.airflowLines.dispose();
     this.gore.dispose();
+    this.worldIcons.dispose();
     this.fluid.dispose();
     this.mats.dispose();
     this.gpu?.dispose();
