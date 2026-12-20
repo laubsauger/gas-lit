@@ -1,12 +1,19 @@
 import * as THREE from 'three';
-import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
+  abs,
   clamp,
   cos,
+  dot,
   float,
   length,
   max,
   mix,
+  normalLocal,
+  normalView,
+  positionLocal,
+  positionViewDirection,
+  pow,
   sin,
   smoothstep,
   texture,
@@ -35,7 +42,8 @@ interface ShockwaveRing {
 
 interface FireballPuff {
   mesh: THREE.Mesh;
-  mat: MeshStandardNodeMaterial;
+  mat: MeshBasicNodeMaterial;
+  ageU: { value: number };
   vx: number;
   vy: number;
   vz: number;
@@ -66,7 +74,7 @@ export class GasVisualizer {
   private nextRing = 0;
 
   private readonly fireballs: FireballPuff[] = [];
-  private readonly puffGeo: THREE.IcosahedronGeometry;
+  private readonly puffGeo: THREE.SphereGeometry;
 
   private readonly worldWidth: number;
   private readonly worldDepth: number;
@@ -119,24 +127,58 @@ export class GasVisualizer {
       this.shockwaves.push({ mesh, mat, life: 0, maxLife: 0.38, maxRadius: 4.8 });
     }
 
-    // True 3D volumetric blast fireball cluster pool (no more flat 2D pancake explosions!)
-    this.puffGeo = new THREE.IcosahedronGeometry(0.55, 2);
-    for (let i = 0; i < 14; i++) {
-      const mat = new MeshStandardNodeMaterial({
-        color: 0xff8c1a,
-        emissive: 0xff5a00,
-        emissiveIntensity: 3.5,
-        roughness: 0.85,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-      });
+    // True 3D TSL Volumetric Billowing Fireball + Soot Smoke Plumes (zero flat faceted balls!)
+    this.puffGeo = new THREE.SphereGeometry(0.42, 24, 18);
+    for (let i = 0; i < 20; i++) {
+      const { mat, ageU } = this.createFireballTslMaterial(i * 1.73 + 0.5);
       const mesh = new THREE.Mesh(this.puffGeo, mat);
       mesh.visible = false;
       mesh.renderOrder = 15;
       this.group.add(mesh);
-      this.fireballs.push({ mesh, mat, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 0.6, baseScale: 1 });
+      this.fireballs.push({ mesh, mat, ageU, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 1.4, baseScale: 1 });
     }
+  }
+
+  private createFireballTslMaterial(seedVal: number): { mat: MeshBasicNodeMaterial; ageU: { value: number } } {
+    const mat = new MeshBasicNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+    });
+    const ageU = uniform(0);
+
+    const seed = float(seedVal);
+    // Multi-octave 3D turbulent billowing cauliflower displacement along surface normal!
+    const p = positionLocal.mul(4.2).add(vec3(seed, time.mul(-1.8), seed.mul(1.7)));
+    const w1 = sin(p.x).mul(cos(p.y)).mul(sin(p.z));
+    const p2 = positionLocal.mul(8.6).add(vec3(time.mul(2.4), seed.mul(2.3), time.mul(-2.1)));
+    const w2 = cos(p2.x.add(p2.y)).mul(sin(p2.z.sub(p2.x)));
+    const turb = w1.mul(0.65).add(w2.mul(0.35)); // ~[-1, 1]
+    const disp = turb.mul(0.14);
+    mat.positionNode = positionLocal.add(normalLocal.mul(disp));
+
+    // Soft volumetric fresnel core (0 alpha at hard silhouette rim -> zero circle outlines!)
+    const ndv = clamp(abs(dot(normalView, positionViewDirection)), 0.0, 1.0);
+    const softEdge = pow(ndv, float(1.45));
+
+    // Dynamic heat drops smoothly from white-gold core -> fiery orange -> dark charcoal soot smoke!
+    const heatNoise = clamp(ndv.mul(0.75).add(turb.mul(0.38)).add(0.25), 0.0, 1.0);
+    const heat = clamp(heatNoise.sub(ageU.mul(0.95)).mul(1.75), 0.0, 1.0);
+
+    const sootCol = vec3(0.08, 0.07, 0.09);
+    const emberCol = vec3(0.85, 0.16, 0.02);
+    const flameCol = vec3(1.55, 0.52, 0.05);
+    const coreCol = vec3(2.15, 1.82, 0.95);
+
+    const c1 = mix(sootCol, emberCol, smoothstep(float(0.08), float(0.36), heat));
+    const c2 = mix(c1, flameCol, smoothstep(float(0.34), float(0.68), heat));
+    const finalCol = mix(c2, coreCol, smoothstep(float(0.68), float(0.96), heat));
+
+    // Dissolve organically at end of life via turbulent noise threshold
+    const lifeFade = float(1.0).sub(smoothstep(float(0.55), float(1.0), ageU));
+    const smokeClump = smoothstep(float(-0.45), float(0.45), turb.add(lifeFade.mul(0.85)));
+    mat.colorNode = finalCol;
+    mat.opacityNode = clamp(softEdge.mul(smokeClump).mul(lifeFade).mul(0.92), 0.0, 0.92);
+    return { mat, ageU };
   }
 
   private createLayerMaterial(
@@ -225,9 +267,9 @@ export class GasVisualizer {
     const slot = this.blastLights[this.nextBlastLight];
     this.nextBlastLight = (this.nextBlastLight + 1) % this.blastLights.length;
     slot.light.position.set(x, 1.9, z);
-    slot.maxLife = 0.55;
+    slot.maxLife = 1.05;
     slot.life = slot.maxLife;
-    slot.peakIntensity = Math.min(40, 20 + intensity * 1.6);
+    slot.peakIntensity = Math.min(48, 26 + intensity * 1.8);
     slot.light.intensity = slot.peakIntensity;
 
     const ring = this.shockwaves[this.nextRing];
@@ -235,30 +277,31 @@ export class GasVisualizer {
     ring.mesh.position.set(x, 0.09, z);
     ring.mesh.scale.setScalar(0.35);
     ring.mesh.visible = true;
-    ring.maxLife = 0.36;
+    ring.maxLife = 0.58;
     ring.life = ring.maxLife;
-    ring.maxRadius = Math.min(5.2, 2.5 + intensity * 0.18);
+    ring.maxRadius = Math.min(5.6, 2.8 + intensity * 0.2);
 
-    // Spawn true 3D volumetric rising fireball/billow cluster!
+    // Spawn layered Concept-B billowing rolling fireball -> thick rising soot smoke plume (room-scaled!)
     for (let i = 0; i < this.fireballs.length; i++) {
       const f = this.fireballs[i];
-      const ang = (i / this.fireballs.length) * Math.PI * 2 + (i % 3) * 0.4;
-      const radial = i < 4 ? 0.35 : 0.8 + (i % 4) * 0.35;
-      f.mesh.position.set(x + Math.cos(ang) * radial * 0.4, 0.45 + (i % 3) * 0.2, z + Math.sin(ang) * radial * 0.4);
-      f.vx = Math.cos(ang) * (1.8 + (i % 4) * 1.1);
-      f.vy = 1.6 + (i % 5) * 0.7;
-      f.vz = Math.sin(ang) * (1.8 + (i % 4) * 1.1);
-      f.maxLife = 0.52 + (i % 4) * 0.14;
+      const ang = (i / this.fireballs.length) * Math.PI * 2 + (i % 3) * 0.45;
+      const radial = i < 6 ? 0.28 : 0.65 + (i % 4) * 0.28;
+      f.mesh.position.set(x + Math.cos(ang) * radial, 0.38 + (i % 4) * 0.22, z + Math.sin(ang) * radial);
+      f.vx = Math.cos(ang) * (1.8 + (i % 5) * 0.85);
+      f.vy = 1.45 + (i % 5) * 0.55;
+      f.vz = Math.sin(ang) * (1.8 + (i % 5) * 0.85);
+      f.maxLife = 1.1 + (i % 5) * 0.18;
       f.life = f.maxLife;
-      f.baseScale = i < 4 ? 1.35 : 0.75 + (i % 3) * 0.3;
+      f.baseScale = i < 6 ? 1.15 : 0.68 + (i % 4) * 0.22;
+      f.ageU.value = 0;
       f.mesh.visible = true;
     }
   }
 
-  update(realDt: number): void {
+  update(simDt: number): void {
     for (const slot of this.blastLights) {
       if (slot.life > 0) {
-        slot.life = Math.max(0, slot.life - realDt);
+        slot.life = Math.max(0, slot.life - simDt);
         const k = slot.life / slot.maxLife;
         slot.light.intensity = slot.peakIntensity * k * k;
       }
@@ -266,7 +309,7 @@ export class GasVisualizer {
 
     for (const ring of this.shockwaves) {
       if (ring.life > 0) {
-        ring.life = Math.max(0, ring.life - realDt);
+        ring.life = Math.max(0, ring.life - simDt);
         const progress = 1 - ring.life / ring.maxLife;
         const ease = 1 - Math.pow(1 - progress, 3);
         ring.mesh.scale.setScalar(0.35 + ease * ring.maxRadius);
@@ -277,29 +320,18 @@ export class GasVisualizer {
 
     for (const f of this.fireballs) {
       if (f.life > 0) {
-        f.life = Math.max(0, f.life - realDt);
+        f.life = Math.max(0, f.life - simDt);
         const p = 1 - f.life / f.maxLife;
-        f.mesh.position.x += f.vx * realDt * (1 - p * 0.7);
-        f.mesh.position.y += f.vy * realDt;
-        f.mesh.position.z += f.vz * realDt * (1 - p * 0.7);
-        f.mesh.rotation.y += realDt * 2.5;
-        f.mesh.rotation.x += realDt * 1.8;
+        const drag = Math.max(0.18, 1 - p * 0.82);
+        f.mesh.position.x += f.vx * simDt * drag;
+        f.mesh.position.y += f.vy * simDt * (0.45 + 0.55 * drag);
+        f.mesh.position.z += f.vz * simDt * drag;
+        f.mesh.rotation.y += simDt * 2.2;
+        f.mesh.rotation.x += simDt * 1.5;
 
-        const grow = f.baseScale * (0.45 + Math.sin(Math.min(1, p * 1.4) * Math.PI * 0.5) * 1.55);
+        const grow = f.baseScale * (0.45 + Math.sin(Math.min(1, p * 1.35) * Math.PI * 0.5) * 1.35);
         f.mesh.scale.setScalar(grow);
-
-        // Transition hot white-orange fireball -> billowing dark soot smoke as it cools!
-        if (p < 0.35) {
-          f.mat.color.setHex(0xffd066);
-          f.mat.emissive.setHex(0xff6b00);
-          f.mat.emissiveIntensity = 4.2 * (1 - p * 2.2);
-          f.mat.opacity = 0.95;
-        } else {
-          f.mat.color.setHex(0x1f1d22);
-          f.mat.emissive.setHex(0x521808);
-          f.mat.emissiveIntensity = Math.max(0, (0.6 - p) * 2.0);
-          f.mat.opacity = Math.max(0, (1 - p) * 1.15);
-        }
+        f.ageU.value = p;
 
         if (f.life <= 0) f.mesh.visible = false;
       }
@@ -318,7 +350,7 @@ export class GasVisualizer {
       f.mesh.visible = visible;
       if (visible) {
         f.mesh.scale.setScalar(0.001);
-        f.mat.opacity = 0.01;
+        f.ageU.value = 0.5;
       }
     }
   }

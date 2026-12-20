@@ -104,6 +104,7 @@ export class TinderGame {
   private statusBannerTimer = 0;
   private impactFlashVal = 0;
   private killcamTimer = 0;
+  private blastSlowMoTimer = 0;
   private smokeAlarmTimer = 0;
 
   private deathsTotal = 0;
@@ -292,6 +293,7 @@ export class TinderGame {
     this.matchesLeft = this.matchesMax - 1; // 1st match already lit in hand!
     this.wasProbing = false;
     this.killcamTimer = 0;
+    this.blastSlowMoTimer = 0;
     this.smokeAlarmTimer = 0;
     this.lastLelPercent = 0;
     this.smoothLelPercent = 0;
@@ -456,8 +458,8 @@ export class TinderGame {
         }
       }
 
-      // Rotate WASD into 45-degree isometric camera screen-space so W=up-screen, D=right-screen!
-      const isoYaw = Math.atan2(-7.6, 10.6); // matches CameraRig baseOffset (-7.6, 13.4, 10.6)
+      // Rotate WASD into Concept A/B 3/4 isometric camera screen-space so W=up-screen, D=right-screen!
+      const isoYaw = Math.atan2(-7.4, 8.2); // matches CameraRig baseOffset (-7.4, 9.4, 8.2)
       const cIso = Math.cos(isoYaw);
       const sIso = Math.sin(isoYaw);
       const isoMoveX = snap.moveX * cIso + snap.moveZ * sIso;
@@ -645,6 +647,7 @@ export class TinderGame {
     }
 
     this.airflowLines.update(dt, this.fluid, this.player.x, this.player.z, this.player.flame.lit, this.rng);
+    this.gasVis.update(dt);
     this.gore.update(dt, this.fluid, this.currentPlan.walls, this.hazards.doorColliders, this.rng);
     this.world.sync(
       this.hazards,
@@ -678,14 +681,16 @@ export class TinderGame {
   }
 
   private handleBlastEvent(blast: BlastEvent): void {
-    // Never spam hitstop or comic flashes once already in killcam/dead!
+    // Crisp 2-frame ignition punch -> juicy cinematic slow-mo spectacle so you SAVOR every explosion!
     const isFreshPrimary = this.phase === 'playing';
     this.sound.playExplosion(blast.intensity, this.rng);
     if (isFreshPrimary) {
       this.sound.playAnticipationPlink();
-      this.loop.hitstop(65, 0.06);
-      this.cameraRig.addTrauma(0.75);
-      this.cameraRig.punchFov(7.0);
+      this.loop.hitstop(28, 0.08);
+      this.blastSlowMoTimer = 1.15;
+      this.loop.setSlowMo(0.24);
+      this.cameraRig.addTrauma(0.72);
+      this.cameraRig.punchFov(6.5);
       this.triggerComicFlash();
     } else {
       this.cameraRig.addTrauma(0.28);
@@ -771,9 +776,10 @@ export class TinderGame {
         } else {
           this.player.killHide();
           this.phase = 'killcam';
-          this.killcamTimer = 1.45;
-          this.smokeAlarmTimer = 1.6;
-          this.loop.setSlowMo(0.32);
+          this.killcamTimer = 2.6;
+          this.blastSlowMoTimer = 0;
+          this.smokeAlarmTimer = 2.2;
+          this.loop.setSlowMo(0.22);
           this.cameraRig.enterKillcam(blast.x, blast.z);
         }
       } else if (d < lethalRadius + 2.6 && exposed) {
@@ -790,12 +796,10 @@ export class TinderGame {
   }
 
   private triggerComicFlash(): void {
-    this.impactFlashVal = 1.0;
+    // Crisp 2-frame amber-ink punch without blinding full-screen whiteout!
+    this.impactFlashVal = 0.58;
     if (this.flashOverlay) {
-      this.flashOverlay.animate(
-        [{ opacity: 0.85 }, { opacity: 0.18, offset: 0.35 }, { opacity: 0 }],
-        { duration: 150, easing: 'ease-out' },
-      );
+      this.flashOverlay.animate([{ opacity: 0.35 }, { opacity: 0 }], { duration: 95, easing: 'ease-out' });
     }
   }
 
@@ -809,7 +813,18 @@ export class TinderGame {
   }
 
   private renderFrame(realDt: number, _elapsed: number): void {
-    // Killcam timer decays in real time so slow-mo blast replay feels cinematic & snappy
+    // Smooth cinematic slow-mo ramp-out after surviving a blast (e.g., coworker detonating!)
+    if (this.phase === 'playing' && this.blastSlowMoTimer > 0) {
+      this.blastSlowMoTimer = Math.max(0, this.blastSlowMoTimer - realDt);
+      if (this.blastSlowMoTimer <= 0) {
+        this.loop.setSlowMo(1.0);
+      } else {
+        const ramp = 1 - Math.min(1, this.blastSlowMoTimer / 0.65);
+        this.loop.setSlowMo(0.24 + ramp * 0.76);
+      }
+    }
+
+    // Killcam timer decays in real time so 2.6s slow-mo fireball & flying boots replay plays out fully!
     if (this.phase === 'killcam') {
       this.killcamTimer -= realDt;
       if (this.killcamTimer <= 0) {
@@ -818,14 +833,13 @@ export class TinderGame {
       }
     }
 
-    // Decay TSL comic impact flash cleanly
+    // Fast decay for crisp 2-frame comic-ink punch
     if (this.impactFlashVal > 0.001) {
-      this.impactFlashVal = Math.max(0, this.impactFlashVal - realDt * 7.5);
+      this.impactFlashVal = Math.max(0, this.impactFlashVal - realDt * 14.0);
     }
 
     const tip = this.player.flame.getTipWorldPosition();
     this.gasVis.setTorchPosition(tip.x, tip.z, this.player.flame.lit);
-    this.gasVis.update(realDt);
     this.gpu.impactFlashUniform.value = this.impactFlashVal;
     const chokeFactor = THREE.MathUtils.clamp(this.chokeTimer / 3.2, 0, 1);
     this.cameraRig.setSway(chokeFactor);

@@ -15,8 +15,11 @@ export interface WallRect {
   height?: number;
 }
 
+export type DoorKind = 'blast-slide' | 'vault-wheel' | 'cage-grate';
+
 export interface DoorDef {
   id: string;
+  doorType?: DoorKind;
   hingeX: number;
   hingeZ: number;
   width: number;

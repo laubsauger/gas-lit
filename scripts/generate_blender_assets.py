@@ -71,151 +71,198 @@ def export_glb(filename):
 
 
 # ---------------------------------------------------------------------------
-# 1. SCULPTED CHUNKY OSHA WORKER (worker.glb)
+# 1. SCULPTED CHUNKY OSHA WORKER — Concept A & B Fidelity (worker.glb)
 # ---------------------------------------------------------------------------
 def build_worker():
     clear_scene()
-    m_suit = make_mat("Suit", (0.76, 0.30, 0.08, 1.0), metallic=0.05, roughness=0.68)
-    m_vest = make_mat("HiVis", (0.82, 0.90, 0.14, 1.0), metallic=0.1, roughness=0.35, emission=(0.45, 0.52, 0.06, 1.0), emission_strength=0.35)
-    m_hat = make_mat("Hardhat", (0.94, 0.72, 0.08, 1.0), metallic=0.12, roughness=0.22, coat=0.65)
-    m_skin = make_mat("Skin", (0.88, 0.64, 0.48, 1.0), metallic=0.0, roughness=0.58)
-    m_boot = make_mat("Boot", (0.10, 0.11, 0.13, 1.0), metallic=0.12, roughness=0.42)
-    m_sole = make_mat("Sole", (0.04, 0.04, 0.05, 1.0), metallic=0.05, roughness=0.82)
-    m_belt = make_mat("Belt", (0.14, 0.12, 0.11, 1.0), metallic=0.2, roughness=0.5)
-    m_buckle = make_mat("Buckle", (0.72, 0.58, 0.25, 1.0), metallic=0.85, roughness=0.28)
-    m_eye_w = make_mat("EyeWhite", (0.96, 0.96, 0.98, 1.0), roughness=0.15)
-    m_pupil = make_mat("Pupil", (0.02, 0.02, 0.03, 1.0), roughness=0.1)
+    m_suit = make_mat("Suit", (0.76, 0.30, 0.08, 1.0), metallic=0.04, roughness=0.72)
+    m_vest = make_mat("HiVis", (0.86, 0.88, 0.86, 1.0), metallic=0.22, roughness=0.32)
+    m_vest_orange = make_mat("VestBody", (0.88, 0.38, 0.06, 1.0), metallic=0.02, roughness=0.62)
+    m_hat = make_mat("Hardhat", (0.94, 0.72, 0.08, 1.0), metallic=0.10, roughness=0.24, coat=0.65)
+    m_skin = make_mat("Skin", (0.88, 0.65, 0.50, 1.0), metallic=0.0, roughness=0.56)
+    m_boot = make_mat("Boot", (0.11, 0.11, 0.13, 1.0), metallic=0.10, roughness=0.45)
+    m_sole = make_mat("Sole", (0.04, 0.04, 0.05, 1.0), metallic=0.04, roughness=0.84)
+    m_belt = make_mat("Belt", (0.16, 0.12, 0.09, 1.0), metallic=0.12, roughness=0.52)
+    m_pouch = make_mat("Pouch", (0.24, 0.16, 0.10, 1.0), metallic=0.06, roughness=0.66)
+    m_buckle = make_mat("Buckle", (0.74, 0.60, 0.26, 1.0), metallic=0.86, roughness=0.28)
+    m_knee = make_mat("KneePad", (0.14, 0.14, 0.16, 1.0), metallic=0.08, roughness=0.62)
+    m_eye_w = make_mat("EyeWhite", (0.97, 0.97, 0.98, 1.0), roughness=0.12)
+    m_pupil = make_mat("Pupil", (0.02, 0.02, 0.03, 1.0), roughness=0.08)
+    m_mouth = make_mat("Mouth", (0.22, 0.06, 0.07, 1.0), roughness=0.55)
     m_brow = make_mat("Brow", (0.16, 0.10, 0.07, 1.0), roughness=0.75)
 
-    # Chunky work boots (left & right) with tread soles
+    # Chunky work boots + treaded soles + trousers + reinforced knee pads
     for side in (-1, 1):
-        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(side * 0.145, 0.04, 0.085))
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(side * 0.145, 0.045, 0.088))
         boot = bpy.context.active_object
-        boot.scale = (0.14, 0.24, 0.13)
-        add_bevel(boot, 0.035, 3)
+        boot.scale = (0.145, 0.255, 0.135)
+        add_bevel(boot, 0.038, 3)
         shade_smooth(boot)
         boot.data.materials.append(m_boot)
 
-        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(side * 0.145, 0.045, 0.025))
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(side * 0.145, 0.05, 0.026))
         sole = bpy.context.active_object
-        sole.scale = (0.155, 0.26, 0.045)
+        sole.scale = (0.16, 0.27, 0.046)
         add_bevel(sole, 0.012, 2)
         sole.data.materials.append(m_sole)
 
-        # Pants leg cuff
-        bpy.ops.mesh.primitive_cylinder_add(vertices=16, radius=0.085, depth=0.26, location=(side * 0.14, 0.0, 0.25))
+        bpy.ops.mesh.primitive_cylinder_add(vertices=18, radius=0.09, depth=0.28, location=(side * 0.14, 0.0, 0.255))
         leg = bpy.context.active_object
         shade_smooth(leg)
         leg.data.materials.append(m_suit)
 
-    # Sculpted pear-shaped overalls torso
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=16, radius=0.28, location=(0, 0, 0.57))
+        # Dark protective knee pad
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8, radius=0.068, location=(side * 0.14, 0.072, 0.25))
+        kp = bpy.context.active_object
+        kp.scale = (0.95, 0.55, 1.05)
+        shade_smooth(kp)
+        kp.data.materials.append(m_knee)
+
+    # Sculpted coveralls torso + layered safety vest shell
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=16, radius=0.285, location=(0, 0, 0.57))
     torso = bpy.context.active_object
-    torso.scale = (1.02, 0.88, 1.18)
+    torso.scale = (1.03, 0.89, 1.18)
     shade_smooth(torso)
     torso.data.materials.append(m_suit)
 
-    # Broad rounded shoulders
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=20, ring_count=12, radius=0.15, location=(0, 0, 0.78))
+    bpy.ops.mesh.primitive_cylinder_add(vertices=24, radius=0.282, depth=0.34, location=(0, 0, 0.59))
+    vest = bpy.context.active_object
+    vest.scale = (1.03, 0.90, 1.0)
+    add_bevel(vest, 0.015, 2)
+    shade_smooth(vest)
+    vest.data.materials.append(m_vest_orange)
+
+    # Broad rounded shoulders + collar
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=20, ring_count=12, radius=0.152, location=(0, 0, 0.78))
     sh = bpy.context.active_object
-    sh.scale = (2.15, 1.05, 0.82)
+    sh.scale = (2.18, 1.06, 0.84)
     shade_smooth(sh)
     sh.data.materials.append(m_suit)
 
-    # Hi-vis horizontal safety vest bands + tool belt + brass buckle
-    for hz in (0.49, 0.67):
+    # Reflective silver-white horizontal & vertical vest straps (Concept A & B iconic safety vest!)
+    for hz in (0.49, 0.65):
         bpy.ops.mesh.primitive_torus_add(
-            major_segments=28, minor_segments=10, major_radius=0.275, minor_radius=0.026, location=(0, 0, hz)
+            major_segments=28, minor_segments=10, major_radius=0.285, minor_radius=0.022, location=(0, 0, hz)
         )
         band = bpy.context.active_object
-        band.scale = (1.02, 0.89, 1.0)
+        band.scale = (1.03, 0.91, 1.0)
         shade_smooth(band)
         band.data.materials.append(m_vest)
 
+    for side in (-1, 1):
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(side * 0.13, 0.0, 0.69))
+        strap = bpy.context.active_object
+        strap.scale = (0.065, 0.51, 0.34)
+        add_bevel(strap, 0.014, 2)
+        strap.data.materials.append(m_vest)
+
+    # Heavy leather tool belt + brass buckle + side utility pouches
     bpy.ops.mesh.primitive_torus_add(
-        major_segments=28, minor_segments=10, major_radius=0.282, minor_radius=0.032, location=(0, 0, 0.39)
+        major_segments=28, minor_segments=10, major_radius=0.288, minor_radius=0.032, location=(0, 0, 0.395)
     )
     belt = bpy.context.active_object
-    belt.scale = (1.02, 0.90, 1.0)
+    belt.scale = (1.03, 0.91, 1.0)
     shade_smooth(belt)
     belt.data.materials.append(m_belt)
 
-    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0.26, 0.39))
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0.27, 0.395))
     buckle = bpy.context.active_object
     buckle.scale = (0.11, 0.04, 0.08)
     add_bevel(buckle, 0.01, 2)
     buckle.data.materials.append(m_buckle)
 
-    # Neck collar
+    for side in (-1, 1):
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(side * 0.28, 0.08, 0.37))
+        pouch = bpy.context.active_object
+        pouch.scale = (0.09, 0.14, 0.13)
+        add_bevel(pouch, 0.02, 2)
+        pouch.data.materials.append(m_pouch)
+
+    # Neck + expressive Pixar-chunky head (faces +Y in Blender -> rotated to +Z in Three.js)
     bpy.ops.mesh.primitive_cylinder_add(vertices=16, radius=0.11, depth=0.12, location=(0, 0, 0.88))
     neck = bpy.context.active_object
     shade_smooth(neck)
     neck.data.materials.append(m_skin)
 
-    # Expressive Pixar-chunky head (faces +Y in Blender -> +Z in Three.js Y-up export!)
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=16, radius=0.235, location=(0, 0, 1.08))
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=24, ring_count=16, radius=0.245, location=(0, 0, 1.09))
     head = bpy.context.active_object
-    head.scale = (0.98, 0.95, 1.06)
+    head.scale = (0.98, 0.95, 1.07)
     shade_smooth(head)
     head.data.materials.append(m_skin)
 
-    # Cute bulbous nose + ears
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=14, ring_count=10, radius=0.052, location=(0, 0.23, 1.04))
+    # Bulbous nose + open anxious mouth + ears + hair tufts
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=14, ring_count=10, radius=0.056, location=(0, 0.242, 1.05))
     nose = bpy.context.active_object
-    nose.scale = (1.0, 1.15, 0.85)
+    nose.scale = (1.0, 1.18, 0.85)
     shade_smooth(nose)
     nose.data.materials.append(m_skin)
 
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=14, ring_count=10, radius=0.052, location=(0, 0.222, 0.975))
+    mouth = bpy.context.active_object
+    mouth.scale = (1.15, 0.45, 0.82)
+    shade_smooth(mouth)
+    mouth.data.materials.append(m_mouth)
+
     for side in (-1, 1):
-        bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8, radius=0.055, location=(side * 0.225, -0.01, 1.06))
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8, radius=0.056, location=(side * 0.235, -0.01, 1.07))
         ear = bpy.context.active_object
         ear.scale = (0.55, 0.85, 1.05)
         shade_smooth(ear)
         ear.data.materials.append(m_skin)
 
+        # Hair sideburns peeking under hardhat
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(side * 0.22, 0.04, 1.13))
+        hair = bpy.context.active_object
+        hair.scale = (0.04, 0.08, 0.11)
+        add_bevel(hair, 0.012, 2)
+        hair.data.materials.append(m_brow)
+
         # Big anxious expressive eyes + dark pupils + worried angled eyebrows
-        bpy.ops.mesh.primitive_uv_sphere_add(segments=14, ring_count=10, radius=0.062, location=(side * 0.082, 0.195, 1.10))
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=12, radius=0.068, location=(side * 0.086, 0.202, 1.115))
         ew = bpy.context.active_object
         shade_smooth(ew)
         ew.data.materials.append(m_eye_w)
 
-        bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8, radius=0.028, location=(side * 0.082, 0.248, 1.10))
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=12, ring_count=8, radius=0.031, location=(side * 0.086, 0.26, 1.115))
         ep = bpy.context.active_object
         shade_smooth(ep)
         ep.data.materials.append(m_pupil)
 
-        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(side * 0.085, 0.22, 1.175))
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(side * 0.088, 0.228, 1.195))
         brow = bpy.context.active_object
-        brow.scale = (0.095, 0.025, 0.022)
-        brow.rotation_euler = Euler((0, side * -0.25, 0))
-        add_bevel(brow, 0.006, 2)
+        brow.scale = (0.10, 0.028, 0.025)
+        brow.rotation_euler = Euler((0, side * -0.28, 0))
+        add_bevel(brow, 0.007, 2)
         brow.data.materials.append(m_brow)
 
-    # Sculpted ribbed OSHA Hardhat (dome + raised crown ridge + curved brim!)
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=28, ring_count=16, radius=0.268, location=(0, 0, 1.16))
+    # Sculpted Ribbed OSHA Hardhat (dome + raised crown ridge + side ribs + front visor brim + steel badge!)
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=28, ring_count=16, radius=0.278, location=(0, 0, 1.175))
     dome = bpy.context.active_object
-    bpy.ops.object.mode_set(mode="EDIT")
-    bpy.ops.mesh.select_all(action="DESELECT")
-    bpy.ops.object.mode_set(mode="OBJECT")
     for v in dome.data.vertices:
         if v.co.z < -0.02:
             v.co.z = -0.02
     shade_smooth(dome)
     dome.data.materials.append(m_hat)
 
-    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0.01, 1.38))
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0.01, 1.40))
     ridge = bpy.context.active_object
-    ridge.scale = (0.09, 0.34, 0.075)
-    add_bevel(ridge, 0.024, 3)
+    ridge.scale = (0.095, 0.36, 0.08)
+    add_bevel(ridge, 0.025, 3)
     shade_smooth(ridge)
     ridge.data.materials.append(m_hat)
 
-    bpy.ops.mesh.primitive_cylinder_add(vertices=28, radius=0.295, depth=0.032, location=(0, 0.055, 1.155))
+    bpy.ops.mesh.primitive_cylinder_add(vertices=28, radius=0.305, depth=0.034, location=(0, 0.058, 1.17))
     brim = bpy.context.active_object
-    brim.scale = (1.0, 1.14, 1.0)
+    brim.scale = (1.0, 1.16, 1.0)
     add_bevel(brim, 0.01, 2)
     shade_smooth(brim)
     brim.data.materials.append(m_hat)
+
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0.275, 1.27))
+    badge = bpy.context.active_object
+    badge.scale = (0.09, 0.025, 0.075)
+    add_bevel(badge, 0.008, 2)
+    badge.data.materials.append(m_buckle)
 
     export_glb("worker.glb")
 
@@ -565,6 +612,178 @@ def build_breaker_panel():
     export_glb("breaker-panel.glb")
 
 
+# ---------------------------------------------------------------------------
+# 8. CONCEPT-B SUBMARINE / BUNKER WHEEL BULKHEAD DOOR (vault-door.glb)
+# Unit width=1.0 along X, height=2.25 along Z, depth=0.28 along Y
+# ---------------------------------------------------------------------------
+def build_vault_door():
+    clear_scene()
+    m_steel = make_mat("VaultSteel", (0.26, 0.24, 0.22, 1.0), metallic=0.80, roughness=0.46)
+    m_rust = make_mat("VaultRust", (0.42, 0.24, 0.14, 1.0), metallic=0.62, roughness=0.62)
+    m_wheel = make_mat("VaultWheel", (0.48, 0.50, 0.53, 1.0), metallic=0.92, roughness=0.28)
+    m_hinge = make_mat("VaultHinge", (0.16, 0.17, 0.18, 1.0), metallic=0.85, roughness=0.40)
+
+    # Heavy rounded beveled bunker bulkhead slab
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 1.125))
+    slab = bpy.context.active_object
+    slab.scale = (0.98, 0.24, 2.24)
+    add_bevel(slab, 0.08, 4)
+    shade_smooth(slab)
+    slab.data.materials.append(m_steel)
+
+    # Heavy cross reinforcement beams (Concept B iconic X/+ ribs)
+    for rz in (0.45, 1.125, 1.80):
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, rz))
+        rib = bpy.context.active_object
+        rib.scale = (0.86, 0.30, 0.10)
+        add_bevel(rib, 0.015, 2)
+        rib.data.materials.append(m_rust)
+
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 1.125))
+    vrib = bpy.context.active_object
+    vrib.scale = (0.12, 0.30, 1.98)
+    add_bevel(vrib, 0.015, 2)
+    vrib.data.materials.append(m_rust)
+
+    # 3 Heavy cast-iron hinges on left edge
+    for hz in (0.38, 1.125, 1.86):
+        bpy.ops.mesh.primitive_cylinder_add(vertices=14, radius=0.055, depth=0.22, location=(-0.47, 0.0, hz))
+        hg = bpy.context.active_object
+        shade_smooth(hg)
+        hg.data.materials.append(m_hinge)
+
+    # Central 4-spoke spinning submarine pressure wheel on BOTH faces!
+    for sy in (-0.21, 0.21):
+        bpy.ops.mesh.primitive_torus_add(
+            major_segments=24, minor_segments=10, major_radius=0.22, minor_radius=0.032, location=(0, sy, 1.125)
+        )
+        wheel = bpy.context.active_object
+        wheel.rotation_euler = Euler((math.pi * 0.5, 0, 0))
+        shade_smooth(wheel)
+        wheel.data.materials.append(m_wheel)
+
+        bpy.ops.mesh.primitive_cylinder_add(vertices=12, radius=0.05, depth=0.14, location=(0, sy * 0.72, 1.125))
+        hub = bpy.context.active_object
+        hub.rotation_euler = Euler((math.pi * 0.5, 0, 0))
+        shade_smooth(hub)
+        hub.data.materials.append(m_hinge)
+
+        for ang in (0, math.pi * 0.5):
+            bpy.ops.mesh.primitive_cylinder_add(vertices=10, radius=0.02, depth=0.42, location=(0, sy, 1.125))
+            sp = bpy.context.active_object
+            sp.rotation_euler = Euler((0, ang, 0))
+            shade_smooth(sp)
+            sp.data.materials.append(m_wheel)
+
+        # Perimeter rivets
+        for rx in (-0.40, -0.20, 0.0, 0.20, 0.40):
+            for rz in (0.18, 2.08):
+                bpy.ops.mesh.primitive_cylinder_add(vertices=6, radius=0.022, depth=0.04, location=(rx, sy * 0.65, rz))
+                rv = bpy.context.active_object
+                rv.rotation_euler = Euler((math.pi * 0.5, 0, 0))
+                rv.data.materials.append(m_wheel)
+
+    export_glb("vault-door.glb")
+
+
+# ---------------------------------------------------------------------------
+# 9. INDUSTRIAL STEEL BAR SECURITY CAGE GATE (cage-gate.glb)
+# Lets gas, airflow, and sight pass right through!
+# ---------------------------------------------------------------------------
+def build_cage_gate():
+    clear_scene()
+    m_steel = make_mat("GateSteel", (0.24, 0.27, 0.30, 1.0), metallic=0.84, roughness=0.38)
+    m_warn = make_mat("GateWarn", (0.90, 0.68, 0.08, 1.0), metallic=0.18, roughness=0.42)
+
+    # Outer tubular steel frame
+    for rx in (-0.46, 0.46):
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(rx, 0, 1.125))
+        post = bpy.context.active_object
+        post.scale = (0.08, 0.14, 2.25)
+        add_bevel(post, 0.012, 2)
+        post.data.materials.append(m_steel)
+
+    for rz in (0.06, 0.46, 1.15, 2.18):
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, rz))
+        bar = bpy.context.active_object
+        bar.scale = (0.96, 0.14, 0.08)
+        add_bevel(bar, 0.01, 2)
+        bar.data.materials.append(m_warn if rz == 0.46 else m_steel)
+
+    # Vertical steel security bars (open air gaps so fumes & light pass through!)
+    for i in range(-3, 4):
+        bpy.ops.mesh.primitive_cylinder_add(vertices=10, radius=0.022, depth=2.14, location=(i * 0.12, 0, 1.12))
+        vbar = bpy.context.active_object
+        shade_smooth(vbar)
+        vbar.data.materials.append(m_steel)
+
+    # Lockbox plate on right edge
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.38, 0, 1.08))
+    lbox = bpy.context.active_object
+    lbox.scale = (0.14, 0.18, 0.24)
+    add_bevel(lbox, 0.012, 2)
+    lbox.data.materials.append(m_warn)
+
+    export_glb("cage-gate.glb")
+
+
+# ---------------------------------------------------------------------------
+# 10. STOCKED INDUSTRIAL WORKSHOP SHELF RACK — Concept A Left Wall (shelf-rack.glb)
+# ---------------------------------------------------------------------------
+def build_shelf_rack():
+    clear_scene()
+    m_rack = make_mat("RackSteel", (0.20, 0.22, 0.25, 1.0), metallic=0.80, roughness=0.46)
+    m_red = make_mat("CanRed", (0.76, 0.15, 0.14, 1.0), metallic=0.32, roughness=0.35)
+    m_blue = make_mat("CanBlue", (0.16, 0.36, 0.64, 1.0), metallic=0.30, roughness=0.38)
+    m_yellow = make_mat("JugYellow", (0.86, 0.64, 0.10, 1.0), metallic=0.08, roughness=0.42)
+    m_wood = make_mat("ShelfBox", (0.48, 0.34, 0.20, 1.0), metallic=0.0, roughness=0.78)
+
+    # 4 vertical corner posts
+    for px in (-0.68, 0.68):
+        for py in (-0.28, 0.28):
+            bpy.ops.mesh.primitive_cube_add(size=1.0, location=(px, py, 0.92))
+            p = bpy.context.active_object
+            p.scale = (0.055, 0.055, 1.84)
+            add_bevel(p, 0.008, 2)
+            p.data.materials.append(m_rack)
+
+    # 4 steel shelf decks
+    for sz in (0.16, 0.68, 1.22, 1.76):
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, sz))
+        s = bpy.context.active_object
+        s.scale = (1.42, 0.60, 0.045)
+        add_bevel(s, 0.008, 2)
+        s.data.materials.append(m_rack)
+
+    # Stocked industrial clutter (paint cans, oil jugs, red toolbox, parts bin)
+    for cx, cz, mat in [
+        (-0.45, 0.84, m_red),
+        (-0.22, 0.82, m_blue),
+        (0.32, 0.85, m_yellow),
+        (-0.36, 1.38, m_blue),
+        (0.12, 1.36, m_red),
+        (0.45, 1.38, m_yellow),
+    ]:
+        bpy.ops.mesh.primitive_cylinder_add(vertices=14, radius=0.095, depth=0.24, location=(cx, 0.02, cz))
+        c = bpy.context.active_object
+        shade_smooth(c)
+        c.data.materials.append(mat)
+
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0.04, 0, 0.34))
+    bin_box = bpy.context.active_object
+    bin_box.scale = (0.58, 0.42, 0.28)
+    add_bevel(bin_box, 0.015, 2)
+    bin_box.data.materials.append(m_wood)
+
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(-0.12, 0, 1.90))
+    tbox = bpy.context.active_object
+    tbox.scale = (0.48, 0.26, 0.22)
+    add_bevel(tbox, 0.015, 2)
+    tbox.data.materials.append(m_red)
+
+    export_glb("shelf-rack.glb")
+
+
 if __name__ == "__main__":
     build_worker()
     build_airlock_door()
@@ -573,4 +792,7 @@ if __name__ == "__main__":
     build_oil_drum()
     build_crate()
     build_breaker_panel()
-    print("[BLENDER] All 7 high-fidelity GAS-LIT .glb assets generated successfully!")
+    build_vault_door()
+    build_cage_gate()
+    build_shelf_rack()
+    print("[BLENDER] All 10 high-fidelity GAS-LIT .glb assets generated successfully!")

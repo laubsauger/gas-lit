@@ -23,7 +23,7 @@ export const FLOORPLANS: readonly FloorplanDef[] = [
         z: 0,
         w: 7.2,
         d: 15.0,
-        light: { x: -9.6, z: -6.9, color: 0xffb366, intensity: 4.2, distance: 6.2, flicker: true },
+        light: { x: -9.6, z: -6.9, color: 0xffb366, intensity: 4.8, distance: 7.4, flicker: true },
       },
       {
         id: 'garage-center',
@@ -31,7 +31,7 @@ export const FLOORPLANS: readonly FloorplanDef[] = [
         z: 0,
         w: 8.1,
         d: 15.0,
-        light: { x: 2.2, z: -6.9, color: 0x8ad8ff, intensity: 5.0, distance: 7.2, flicker: true },
+        light: { x: -2.6, z: -6.9, color: 0x86dcff, intensity: 6.4, distance: 8.8, flicker: true },
       },
       {
         id: 'garage-exit',
@@ -39,7 +39,7 @@ export const FLOORPLANS: readonly FloorplanDef[] = [
         z: 0,
         w: 6.9,
         d: 15.0,
-        light: { x: 10.6, z: 4.8, color: 0xff6b4a, intensity: 3.8, distance: 6.0, flicker: false },
+        light: { x: 10.6, z: 4.8, color: 0xff6b4a, intensity: 4.4, distance: 6.8, flicker: false },
       },
     ],
     walls: [
@@ -60,15 +60,17 @@ export const FLOORPLANS: readonly FloorplanDef[] = [
     doors: [
       {
         id: 'door-entry',
+        doorType: 'vault-wheel',
         hingeX: -4.2,
         hingeZ: 1.35,
         width: 3.65,
         closedAngle: Math.PI * 0.5,
-        openAngle: 0.12,
+        openAngle: -0.22,
         initiallyOpen: false,
       },
       {
         id: 'door-exit',
+        doorType: 'blast-slide',
         hingeX: 4.4,
         hingeZ: -5.05,
         width: 3.4,
@@ -132,15 +134,18 @@ export const FLOORPLANS: readonly FloorplanDef[] = [
       { id: 'breaker-garage-1', x: 3.9, z: 3.8, rotY: -Math.PI * 0.5, initiallySparking: true },
     ],
     props: [
-      { kind: 'workbench', x: -9.6, z: -5.4, rotY: 0 },
-      { kind: 'barrel', x: -6.4, z: -5.2 },
-      { kind: 'barrel', x: -5.6, z: -4.4 },
-      { kind: 'crate', x: -10.1, z: -1.2, rotY: 0.2 },
-      { kind: 'toolbox', x: -9.6, z: -5.4, rotY: 0.3 },
+      { kind: 'shelf', x: -10.4, z: -1.6, rotY: Math.PI * 0.5 },
+      { kind: 'workbench', x: -9.4, z: -6.1, rotY: 0 },
+      { kind: 'barrel', x: -6.4, z: -5.8 },
+      { kind: 'barrel', x: -5.6, z: -4.9 },
+      { kind: 'barrel', x: -10.5, z: 1.2 },
+      { kind: 'crate', x: -10.2, z: -4.0, rotY: 0.16 },
+      { kind: 'toolbox', x: -9.4, z: -6.1, rotY: 0.3 },
       { kind: 'cone', x: -5.4, z: 1.6 },
       { kind: 'shelf', x: 10.2, z: 5.4, rotY: Math.PI * 0.5 },
       { kind: 'crate', x: 6.4, z: 5.6, rotY: -0.25 },
       { kind: 'barrel', x: 2.5, z: -6.1 },
+      { kind: 'crate', x: 1.4, z: -6.2, rotY: 0.12 },
     ],
   },
 
@@ -215,6 +220,7 @@ export const FLOORPLANS: readonly FloorplanDef[] = [
     doors: [
       {
         id: 'door-b1',
+        doorType: 'cage-grate',
         hingeX: -3.0,
         hingeZ: -1.35,
         width: 3.55,
@@ -224,6 +230,7 @@ export const FLOORPLANS: readonly FloorplanDef[] = [
       },
       {
         id: 'door-b2',
+        doorType: 'vault-wheel',
         hingeX: 4.0,
         hingeZ: -1.95,
         width: 3.45,

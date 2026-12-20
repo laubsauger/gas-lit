@@ -155,38 +155,13 @@ export class WorldIconsSystem {
     ctx.fill();
   };
 
-  rebuildForLevel(hazards: HazardSystem): void {
+  rebuildForLevel(_hazards: HazardSystem): void {
+    // Keep world space pure and diorama-authentic (ZERO cheap floating badges plastered over props!).
+    // Hazards read via physical 3D lighting, sparks, puddles, and airflow; only character comedy reactions float!
     for (const hs of this.hazardSprites) {
       this.group.remove(hs.sprite);
     }
     this.hazardSprites.length = 0;
-
-    hazards.fans.forEach((f, idx) => {
-      const sp = new THREE.Sprite(this.materials.get('fan'));
-      sp.scale.set(0.62, 0.62, 1);
-      sp.position.set(f.def.x, 2.35, f.def.z);
-      sp.renderOrder = 28;
-      this.group.add(sp);
-      this.hazardSprites.push({ sprite: sp, kind: 'fan', x: f.def.x, z: f.def.z, index: idx });
-    });
-
-    hazards.breakers.forEach((b, idx) => {
-      const sp = new THREE.Sprite(this.materials.get('spark'));
-      sp.scale.set(0.58, 0.58, 1);
-      sp.position.set(b.def.x, 2.15, b.def.z);
-      sp.renderOrder = 28;
-      this.group.add(sp);
-      this.hazardSprites.push({ sprite: sp, kind: 'spark', x: b.def.x, z: b.def.z, index: idx });
-    });
-
-    hazards.leaks.forEach((l, idx) => {
-      const sp = new THREE.Sprite(this.materials.get('leak'));
-      sp.scale.set(0.54, 0.54, 1);
-      sp.position.set(l.def.x, 1.95, l.def.z);
-      sp.renderOrder = 28;
-      this.group.add(sp);
-      this.hazardSprites.push({ sprite: sp, kind: 'leak', x: l.def.x, z: l.def.z, index: idx });
-    });
   }
 
   update(

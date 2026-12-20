@@ -6,15 +6,15 @@ function pseudoNoise(t: number, seed: number): number {
 }
 
 /**
- * 45-degree tilted isometric diorama camera (matching our Concept A & B framing)
+ * Intimate Concept-A/B 3/4 isometric cutaway diorama camera
  * with trauma^2 screenshake, FOV blast punch, subtle asphyxiation sway, and slow-mo killcam!
  */
 export class CameraRig {
   readonly camera: THREE.PerspectiveCamera;
-  private readonly baseOffset = new THREE.Vector3(-7.6, 13.4, 10.6);
+  private readonly baseOffset = new THREE.Vector3(-7.4, 9.4, 8.2);
   private readonly currentTarget = new THREE.Vector3(0, 0, 0);
   private readonly desiredTarget = new THREE.Vector3(0, 0, 0);
-  private readonly baseFov = 38;
+  private readonly baseFov = 34;
 
   private trauma = 0;
   private fovPunch = 0;
@@ -74,9 +74,9 @@ export class CameraRig {
     if (this.killcamActive) {
       this.desiredTarget.copy(this.killcamFocus);
     } else {
-      // Lead slightly toward player + aim while keeping multi-room context readable
-      const leadX = THREE.MathUtils.clamp(playerX * 0.62 + (aimX - playerX) * 0.14, -6.5, 6.5);
-      const leadZ = THREE.MathUtils.clamp(playerZ * 0.55 + (aimZ - playerZ) * 0.12, -4.5, 4.5);
+      // Intimate player-centric follow keeping diorama walls, props, and faces large & crisp
+      const leadX = THREE.MathUtils.clamp(playerX * 0.78 + (aimX - playerX) * 0.16, -8.5, 8.5);
+      const leadZ = THREE.MathUtils.clamp(playerZ * 0.74 + (aimZ - playerZ) * 0.14, -5.5, 5.5);
       this.desiredTarget.set(leadX, 0, leadZ);
     }
 
@@ -87,7 +87,8 @@ export class CameraRig {
   }
 
   private updateCameraTransform(_realDt: number): void {
-    const zoomScale = this.killcamActive ? 0.68 : 1.0;
+    // Pull back cleanly on killcam (0.90) so the whole Concept-B blast room, flying boots, and fireball frame dramatically!
+    const zoomScale = this.killcamActive ? 0.9 : 1.0;
     const shake = this.trauma * this.trauma;
     const freq = this.noiseTime * 38;
     const ox = 0.72 * shake * pseudoNoise(freq, 1.3);

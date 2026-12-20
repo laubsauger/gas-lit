@@ -224,12 +224,26 @@ export class HazardSystem {
               }
             }
 
+            const kind = d.def.doorType ?? 'blast-slide';
+            const verbOpen =
+              kind === 'vault-wheel'
+                ? 'VAULT BULKHEAD SWINGING OPEN'
+                : kind === 'cage-grate'
+                  ? 'SECURITY CAGE UNLATCHED'
+                  : 'AIRLOCK SLIDING OPEN';
+            const verbClose =
+              kind === 'vault-wheel'
+                ? 'VAULT BULKHEAD SEALED'
+                : kind === 'cage-grate'
+                  ? 'SECURITY CAGE LATCHED'
+                  : 'AIRLOCK SEALING SHUT';
+
             return {
               label: doorBackblast
-                ? 'AIRLOCK BACK-BLAST! FUMES SURGING OUT!'
+                ? 'DOOR BACK-BLAST! FUMES SURGING OUT!'
                 : d.isOpen
-                  ? 'AIRLOCK SLIDING OPEN'
-                  : 'AIRLOCK SEALING SHUT',
+                  ? verbOpen
+                  : verbClose,
               events: { doorSlammed: true, doorBackblast },
             };
           },
@@ -308,10 +322,12 @@ export class HazardSystem {
       const mid = this.getDoorCenter(d);
       const dist = Math.hypot(wx - mid.x, wz - mid.z);
       if (dist < 2.55 && (!best || dist < best.dist) && hasLineOfSight(wx, wz, mid.x, mid.z, walls, [])) {
+        const kind = d.def.doorType ?? 'blast-slide';
+        const name = kind === 'vault-wheel' ? 'VAULT DOOR' : kind === 'cage-grate' ? 'CAGE GATE' : 'AIRLOCK';
         best = {
           x: mid.x,
           z: mid.z,
-          hint: d.isOpen ? 'LMB — SEAL AIRLOCK SHUT' : 'LMB — SLIDE AIRLOCK OPEN',
+          hint: d.isOpen ? `LMB — CLOSE ${name}` : `LMB — OPEN ${name}`,
           dist,
         };
       }
@@ -482,7 +498,8 @@ export class HazardSystem {
       }
       d.slideVel = (d.openProgress - prev) / Math.max(0.001, dt);
 
-      if (d.openProgress < 0.82) {
+      // Cage security grates let air, fumes, and visibility pass right through even while closed!
+      if (d.def.doorType !== 'cage-grate' && d.openProgress < 0.82) {
         const dirX = Math.cos(d.def.closedAngle);
         const dirZ = Math.sin(d.def.closedAngle);
         const remainFrac = 1 - d.openProgress;

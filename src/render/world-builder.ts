@@ -9,6 +9,11 @@ import type { MaterialLibrary } from './materials';
 interface DoorVisual {
   root: THREE.Group;
   slab: THREE.Group;
+  hingePivot: THREE.Group;
+  doorType: 'blast-slide' | 'vault-wheel' | 'cage-grate';
+  highlightMats: THREE.MeshStandardMaterial[];
+  centerX: number;
+  centerZ: number;
 }
 
 interface BreakerSpark {
@@ -26,7 +31,7 @@ interface BreakerSpark {
 interface BreakerVisual {
   light: THREE.PointLight;
   arcGroup: THREE.Group;
-  arcLines: THREE.Line[];
+  arcSegments: THREE.Mesh[];
   arcCore: THREE.Mesh;
   sparkInst: THREE.InstancedMesh;
   sparks: BreakerSpark[];
@@ -41,12 +46,17 @@ interface FanVisual {
   blades: THREE.Group;
   ledMat: MeshStandardNodeMaterial;
   switchLedMat: MeshStandardNodeMaterial;
+  switchBoxMat: MeshStandardNodeMaterial;
   cableMat: MeshStandardNodeMaterial;
+  switchX: number;
+  switchZ: number;
 }
 
 interface ValveVisual {
   wheel: THREE.Mesh;
   hissRing: THREE.Mesh;
+  valveX: number;
+  valveZ: number;
 }
 
 interface BoilerVisual {
@@ -90,7 +100,6 @@ export class WorldBuilder {
   private exitDoorLeafR: THREE.Group | null = null;
   private exitLight: THREE.PointLight | null = null;
   private exitWorldPos = { x: 0, z: 0 };
-  private interactRing: THREE.Mesh | null = null;
   private ownedMaterials: THREE.Material[] = [];
   private ownedGeometries: THREE.BufferGeometry[] = [];
   private readonly sparkDummy = new THREE.Object3D();
@@ -194,32 +203,39 @@ export class WorldBuilder {
     apronMesh.receiveShadow = true;
     this.levelGroup.add(apronMesh);
 
-    // 2. Authored walls with cutaway dark cap & industrial baseboard
-    const wallH = 2.35;
+    // 2. Concept A & B Cutaway Architecture: front south/west exterior walls cut low (0.44m)
+    // so the 3/4 isometric camera looks cleanly INTO the diorama without wall occlusion!
+    const wallH = 2.42;
+    const halfW = plan.width * 0.5;
+    const halfD = plan.depth * 0.5;
     for (const w of plan.walls) {
-      const h = w.height ?? wallH;
+      const isFrontSouth = w.z > halfD - 0.8 && w.w > 12;
+      const isFrontWest = w.x < -halfW + 0.8 && w.d > 10;
+      const isCutaway = isFrontSouth || isFrontWest;
+      const h = w.height ?? (isCutaway ? 0.44 : wallH);
+
       const bodyGeo = this.trackGeo(new THREE.BoxGeometry(w.w, h, w.d));
       const body = new THREE.Mesh(bodyGeo, this.mats.wallBody);
       body.position.set(w.x, h * 0.5, w.z);
-      body.castShadow = true;
+      body.castShadow = !isCutaway;
       body.receiveShadow = true;
       this.levelGroup.add(body);
 
-      // Cutaway top rim (casts shadow so walls are 100% light-tight and never see-through!)
       const capGeo = this.trackGeo(new THREE.BoxGeometry(w.w + 0.06, 0.1, w.d + 0.06));
       const cap = new THREE.Mesh(capGeo, this.mats.wallTop);
       cap.position.set(w.x, h + 0.05, w.z);
-      cap.castShadow = true;
+      cap.castShadow = !isCutaway;
       cap.receiveShadow = true;
       this.levelGroup.add(cap);
 
-      // Baseboard trim + Concept-A/B upper-wall steel conduit pipe & junction rail
       const trimGeo = this.trackGeo(new THREE.BoxGeometry(w.w + 0.1, 0.18, w.d + 0.1));
       const trim = new THREE.Mesh(trimGeo, this.mats.wallTrim);
       trim.position.set(w.x, 0.09, w.z);
-      trim.castShadow = true;
+      trim.castShadow = !isCutaway;
       trim.receiveShadow = true;
       this.levelGroup.add(trim);
+
+      if (isCutaway) continue;
 
       // Exposed rusted steel I-beam flange topping interior partition walls (Concept B architecture!)
       if (w.w < 12 && w.d < 12) {
@@ -232,7 +248,7 @@ export class WorldBuilder {
         this.levelGroup.add(ibeam);
       }
 
-      // Upper wall-mounted horizontal conduit pipe running along long walls (Concept A detail!)
+      // Upper wall-mounted horizontal conduit pipe running along tall back walls (Concept A detail!)
       if (w.w >= 14 || w.d >= 12) {
         const isHoriz = w.w >= w.d;
         const pipeLen = (isHoriz ? w.w : w.d) - 1.2;
@@ -345,40 +361,72 @@ export class WorldBuilder {
       });
     }
 
-    // 4. Heavy Riveted SLIDING STEEL AIRLOCK BLAST DOORS (Blender airlock-door.glb + floor tracks + hydraulic pistons!)
+    // 4. Multi-Type Industrial Doors (Concept B vault-wheel, Concept A blast-slide, vented cage-grate!)
     for (const d of hazards.doors) {
+      const doorType = d.def.doorType ?? 'blast-slide';
       const root = new THREE.Group();
       root.position.set(d.def.hingeX, 0, d.def.hingeZ);
       root.rotation.y = -d.def.closedAngle;
 
-      // Recessed steel floor slide track
+      // Recessed steel floor threshold track
       const track = new THREE.Mesh(
-        this.trackGeo(new THREE.BoxGeometry(d.def.width + 0.3, 0.05, 0.36)),
+        this.trackGeo(new THREE.BoxGeometry(d.def.width + 0.3, 0.05, 0.38)),
         this.mats.darkMetal,
       );
       track.position.set(d.def.width * 0.5, 0.025, 0);
       track.receiveShadow = true;
       root.add(track);
 
-      // Heavy steel frame jamb posts & hydraulic side pistons
-      const postGeo = this.trackGeo(new THREE.BoxGeometry(0.24, 2.38, 0.42));
+      // Heavy steel frame jamb posts + overhead lintel
+      const postGeo = this.trackGeo(new THREE.BoxGeometry(0.24, 2.42, 0.44));
       for (const px of [-0.08, d.def.width + 0.08]) {
         const post = new THREE.Mesh(postGeo, this.mats.darkMetal);
-        post.position.set(px, 1.19, 0);
+        post.position.set(px, 1.21, 0);
         post.castShadow = true;
         root.add(post);
       }
+      const lintel = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(d.def.width + 0.36, 0.18, 0.48)),
+        this.mats.darkMetal,
+      );
+      lintel.position.set(d.def.width * 0.5, 2.34, 0);
+      lintel.castShadow = true;
+      root.add(lintel);
 
-      // Sliding riveted Blender airlock slab!
+      // Hinge pivot for swinging vault doors, slab child for sliding airlocks/cages
+      const hingePivot = new THREE.Group();
+      root.add(hingePivot);
+
       const slab = new THREE.Group();
-      const glbDoor = this.models.clone('airlock-door');
+      const modelKey =
+        doorType === 'vault-wheel' ? 'vault-door' : doorType === 'cage-grate' ? 'cage-gate' : 'airlock-door';
+      const glbDoor = this.models.clone(modelKey);
+      const highlightMats: THREE.MeshStandardMaterial[] = [];
+      glbDoor.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
+          const cloned = obj.material.clone();
+          obj.material = cloned;
+          this.ownedMaterials.push(cloned);
+          highlightMats.push(cloned);
+        }
+      });
       glbDoor.scale.set(d.def.width, 1, 1);
       slab.add(glbDoor);
       slab.position.set(d.def.width * 0.5, 0, 0);
-      root.add(slab);
+      hingePivot.add(slab);
 
+      const dirX = Math.cos(d.def.closedAngle);
+      const dirZ = Math.sin(d.def.closedAngle);
       this.levelGroup.add(root);
-      this.doorVisuals.push({ root, slab });
+      this.doorVisuals.push({
+        root,
+        slab,
+        hingePivot,
+        doorType,
+        highlightMats,
+        centerX: d.def.hingeX + dirX * d.def.width * 0.5,
+        centerZ: d.def.hingeZ + dirZ * d.def.width * 0.5,
+      });
     }
 
     // 5. Recessed Caged Exhaust Fans (Blender exhaust-fan.glb) & wall switches
@@ -428,8 +476,11 @@ export class WorldBuilder {
       ped.castShadow = true;
       swGroup.add(ped);
 
+      const switchBoxMat = this.trackMat(
+        new MeshStandardNodeMaterial({ color: 0x3b4048, roughness: 0.45, metalness: 0.65 }),
+      );
       const boxGeo = this.trackGeo(new THREE.BoxGeometry(0.42, 0.42, 0.28));
-      const box = new THREE.Mesh(boxGeo, this.mats.hazardStripe);
+      const box = new THREE.Mesh(boxGeo, switchBoxMat);
       box.position.y = 1.15;
       swGroup.add(box);
 
@@ -459,7 +510,15 @@ export class WorldBuilder {
       );
       this.addOrthogonalRun(f.def.switchX, f.def.switchZ, f.def.x, f.def.z, cableMat, 0.045, 0.045, true);
 
-      this.fanVisuals.push({ blades, ledMat, switchLedMat, cableMat });
+      this.fanVisuals.push({
+        blades,
+        ledMat,
+        switchLedMat,
+        switchBoxMat,
+        cableMat,
+        switchX: f.def.switchX,
+        switchZ: f.def.switchZ,
+      });
     }
 
     // 6. Linked Air Ducts (intake & exhaust floor grilles connected by overhead brass duct)
@@ -531,7 +590,7 @@ export class WorldBuilder {
       wheel.castShadow = true;
       this.levelGroup.add(wheel);
 
-      this.valveVisuals.push({ wheel, hissRing });
+      this.valveVisuals.push({ wheel, hissRing, valveX: l.def.valveX, valveZ: l.def.valveZ });
     }
 
     // 8. Burping Boilers with Pressure Gauge Needle
@@ -634,31 +693,30 @@ export class WorldBuilder {
       this.propaneVisuals.push({ group, bodyMat });
     }
 
-    // 10b. Sparking High-Voltage Breaker Panels (Blender breaker-panel.glb + live 3D lightning arcs + flying spark shower!)
-    const arcLineMat = this.trackMat(
-      new THREE.LineBasicMaterial({
-        color: 0x9beeff,
-        transparent: true,
-        opacity: 0.96,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
+    // 10b. High-Voltage Electrical Junction Boxes: thick glowing 3D lightning-bolt beams + bouncing spark showers!
+    const arcBeamGeo = this.trackGeo(new THREE.BoxGeometry(0.036, 0.036, 1.0));
+    const arcBeamMat = this.trackMat(
+      new MeshStandardNodeMaterial({
+        color: 0xe6fcff,
+        emissive: 0x5eeeff,
+        emissiveIntensity: 8.5,
+        roughness: 0.1,
       }),
     );
     const arcCoreMat = this.trackMat(
-      new MeshBasicNodeMaterial({
-        color: 0xd8f8ff,
-        transparent: true,
-        opacity: 0.92,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
+      new MeshStandardNodeMaterial({
+        color: 0xffffff,
+        emissive: 0x76f2ff,
+        emissiveIntensity: 10.0,
+        roughness: 0.1,
       }),
     );
-    const breakerSparkGeo = this.trackGeo(new THREE.BoxGeometry(0.032, 0.032, 0.28));
+    const breakerSparkGeo = this.trackGeo(new THREE.BoxGeometry(0.038, 0.038, 0.3));
     const breakerSparkMat = this.trackMat(
       new MeshStandardNodeMaterial({
-        color: 0xe6fbff,
-        emissive: 0x5ee4ff,
-        emissiveIntensity: 6.5,
+        color: 0xfff8dc,
+        emissive: 0x76eaff,
+        emissiveIntensity: 7.5,
         roughness: 0.1,
       }),
     );
@@ -671,14 +729,13 @@ export class WorldBuilder {
       this.levelGroup.add(g);
       this.addContactShadow(br.def.x, br.def.z, 0.55);
 
-      // Facing normal of the breaker cabinet (+Z rotated by rotY)
       const fwdX = Math.sin(br.def.rotY);
       const fwdZ = Math.cos(br.def.rotY);
       const faceX = br.def.x + fwdX * 0.24;
       const faceZ = br.def.z + fwdZ * 0.24;
 
-      const arcLight = new THREE.PointLight(0x52e0ff, 0, 5.8, 1.8);
-      arcLight.position.set(faceX + fwdX * 0.12, 1.28, faceZ + fwdZ * 0.12);
+      const arcLight = new THREE.PointLight(0x52e0ff, 0, 6.4, 1.7);
+      arcLight.position.set(faceX + fwdX * 0.15, 1.28, faceZ + fwdZ * 0.15);
       this.levelGroup.add(arcLight);
 
       const arcGroup = new THREE.Group();
@@ -686,15 +743,14 @@ export class WorldBuilder {
       arcGroup.rotation.y = br.def.rotY;
       this.levelGroup.add(arcGroup);
 
-      const arcLines: THREE.Line[] = [];
-      for (let k = 0; k < 3; k++) {
-        const pts: THREE.Vector3[] = [];
-        for (let p = 0; p < 7; p++) pts.push(new THREE.Vector3(0, 0, 0));
-        const lineGeo = this.trackGeo(new THREE.BufferGeometry().setFromPoints(pts));
-        const line = new THREE.Line(lineGeo, arcLineMat);
-        line.renderOrder = 18;
-        arcGroup.add(line);
-        arcLines.push(line);
+      // 12 thick volumetric 3D lightning-bolt segments (2 jagged 6-segment arcs crackling across busbars!)
+      const arcSegments: THREE.Mesh[] = [];
+      for (let k = 0; k < 12; k++) {
+        const seg = new THREE.Mesh(arcBeamGeo, arcBeamMat);
+        seg.visible = false;
+        seg.renderOrder = 18;
+        arcGroup.add(seg);
+        arcSegments.push(seg);
       }
 
       const arcCore = new THREE.Mesh(arcCoreGeo, arcCoreMat);
@@ -702,7 +758,7 @@ export class WorldBuilder {
       arcCore.visible = false;
       arcGroup.add(arcCore);
 
-      const maxSparks = 22;
+      const maxSparks = 28;
       const sparkInst = new THREE.InstancedMesh(breakerSparkGeo, breakerSparkMat, maxSparks);
       sparkInst.frustumCulled = false;
       sparkInst.renderOrder = 18;
@@ -720,7 +776,7 @@ export class WorldBuilder {
       this.breakerVisuals.push({
         light: arcLight,
         arcGroup,
-        arcLines,
+        arcSegments,
         arcCore,
         sparkInst,
         sparks,
@@ -801,29 +857,10 @@ export class WorldBuilder {
     entryDoor.position.set(-11.45, 0, plan.spawn.z);
     this.levelGroup.add(entryDoor);
 
-    // 12. Layered Industrial Prop Kit (crates, drums, workbenches, shelves, cones)
+    // 12. Layered Industrial Prop Kit (crates, drums, workbenches, stocked shelves, cones)
     for (const prop of plan.props) {
       this.addProp(prop.kind, prop.x, prop.z, prop.rotY ?? 0);
     }
-
-    // 13. Subtle pulsing floor ring highlighting the nearest interactable (restrained moody amber!)
-    const ringMat = this.trackMat(
-      new MeshStandardNodeMaterial({
-        color: 0xf4b91a,
-        emissive: 0xd99b14,
-        emissiveIntensity: 0.95,
-        transparent: true,
-        opacity: 0.46,
-        roughness: 0.3,
-        depthWrite: false,
-      }),
-    );
-    const interactRing = new THREE.Mesh(this.trackGeo(new THREE.RingGeometry(0.58, 0.66, 28)), ringMat);
-    interactRing.rotation.x = -Math.PI * 0.5;
-    interactRing.position.y = 0.06;
-    interactRing.visible = false;
-    this.interactRing = interactRing;
-    this.levelGroup.add(interactRing);
   }
 
   private addProp(kind: string, x: number, z: number, rotY: number): void {
@@ -863,31 +900,8 @@ export class WorldBuilder {
       vise.castShadow = true;
       g.add(vise);
     } else if (kind === 'shelf') {
-      this.addContactShadow(x, z, 1.25, 0.52);
-      const postGeo = this.trackGeo(new THREE.BoxGeometry(0.08, 1.9, 0.08));
-      for (const px of [-0.95, 0.95]) {
-        for (const pz of [-0.24, 0.24]) {
-          const post = new THREE.Mesh(postGeo, this.mats.darkMetal);
-          post.position.set(px, 0.95, pz);
-          post.castShadow = true;
-          g.add(post);
-        }
-      }
-      const deckGeo = this.trackGeo(new THREE.BoxGeometry(1.98, 0.06, 0.54));
-      for (const py of [0.35, 1.05, 1.75]) {
-        const deck = new THREE.Mesh(deckGeo, this.mats.darkMetal);
-        deck.position.y = py;
-        deck.receiveShadow = true;
-        g.add(deck);
-      }
-      const miniCrate = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.46, 0.38, 0.38)), this.mats.crateWood);
-      miniCrate.position.set(-0.42, 1.27, 0);
-      miniCrate.castShadow = true;
-      g.add(miniCrate);
-      const miniCan = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 0.34, 12)), this.mats.barrelBlue);
-      miniCan.position.set(0.45, 1.25, 0);
-      miniCan.castShadow = true;
-      g.add(miniCan);
+      this.addContactShadow(x, z, 1.05, 0.48);
+      g.add(this.models.clone('shelf-rack'));
     } else if (kind === 'toolbox') {
       const box = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.54, 0.28, 0.28)), this.mats.valveRed);
       box.position.y = 1.12;
@@ -917,7 +931,10 @@ export class WorldBuilder {
     fluid?: FluidSolver,
     playerPos?: { x: number; z: number },
   ): void {
-    // Pneumatic Sliding Steel Airlock Doors
+    const hlPulse = 0.35 + Math.sin(elapsed * 7.5) * 0.22;
+
+    // Multi-Type Industrial Doors (swinging vault wheel, sliding blast airlock, vented cage gate!)
+    // Direct diegetic 3D emissive rim highlight when in reach (ZERO cheap floor rings!)
     for (let i = 0; i < hazards.doors.length; i++) {
       const d = hazards.doors[i];
       const v = this.doorVisuals[i];
@@ -925,16 +942,32 @@ export class WorldBuilder {
       if (d.blownOff) {
         v.root.position.set(d.flyingX, d.flyingY, d.flyingZ);
         v.root.rotation.set(d.flyingRotX, -d.flyingRotY, 0);
+        v.hingePivot.rotation.set(0, 0, 0);
         v.slab.position.set(0, 0, 0);
       } else {
         v.root.position.set(d.def.hingeX, 0, d.def.hingeZ);
         v.root.rotation.set(0, -d.def.closedAngle, 0);
-        // Slide smoothly along the wall track into the pocket!
-        v.slab.position.set(d.def.width * (0.5 - d.openProgress * 0.92), 0, 0);
+        if (v.doorType === 'vault-wheel') {
+          // Swings smoothly around its cast-iron hinges like Concept B's bunker bulkhead!
+          const swingAngle = (d.def.openAngle - d.def.closedAngle) * d.openProgress;
+          v.hingePivot.rotation.set(0, -swingAngle, 0);
+          v.slab.position.set(d.def.width * 0.5, 0, 0);
+        } else {
+          v.hingePivot.rotation.set(0, 0, 0);
+          v.slab.position.set(d.def.width * (0.5 - d.openProgress * 0.92), 0, 0);
+        }
+      }
+      const isTargeted =
+        !d.blownOff &&
+        Boolean(highlightPos) &&
+        Math.hypot(highlightPos!.x - v.centerX, highlightPos!.z - v.centerZ) < 0.7;
+      for (const m of v.highlightMats) {
+        m.emissive.setHex(isTargeted ? 0xf4a825 : 0x000000);
+        m.emissiveIntensity = isTargeted ? hlPulse : 0;
       }
     }
 
-    // Fans (real curling airflow lines in AirflowLinesSystem visualize wind organically!)
+    // Fans + diegetic switch box rim highlight when in reach
     for (let i = 0; i < hazards.fans.length; i++) {
       const f = hazards.fans[i];
       const v = this.fanVisuals[i];
@@ -947,31 +980,27 @@ export class WorldBuilder {
       v.switchLedMat.emissive.setHex(col);
       v.cableMat.emissive.setHex(f.on ? 0x26d977 : 0x0b0d12);
       v.cableMat.emissiveIntensity = f.on ? 0.55 : 0.0;
+
+      const isTargeted =
+        Boolean(highlightPos) && Math.hypot(highlightPos!.x - v.switchX, highlightPos!.z - v.switchZ) < 0.7;
+      v.switchBoxMat.emissive.setHex(isTargeted ? 0xf4b91a : 0x000000);
+      v.switchBoxMat.emissiveIntensity = isTargeted ? hlPulse * 1.4 : 0;
     }
 
-    // Pipe valves & subtle hiss pulse
+    // Pipe valves + diegetic wheel highlight when in reach
     for (let i = 0; i < hazards.leaks.length; i++) {
       const l = hazards.leaks[i];
       const v = this.valveVisuals[i];
       if (!v) continue;
       const sealed = l.shutoffRemainingSec > 0;
       v.wheel.material = sealed ? this.mats.valveGreen : this.mats.valveRed;
+      const isTargeted =
+        Boolean(highlightPos) && Math.hypot(highlightPos!.x - v.valveX, highlightPos!.z - v.valveZ) < 0.7;
+      v.wheel.scale.setScalar(isTargeted ? 1.12 + Math.sin(elapsed * 8) * 0.06 : 1.0);
       v.hissRing.visible = !sealed;
       if (!sealed) {
         const pulse = 0.6 + ((elapsed * 3.2 + i * 0.4) % 1) * 1.1;
         v.hissRing.scale.setScalar(pulse);
-      }
-    }
-
-    // Pulsing floor highlight ring on active interactable
-    if (this.interactRing) {
-      if (highlightPos) {
-        this.interactRing.visible = true;
-        this.interactRing.position.set(highlightPos.x, 0.06, highlightPos.z);
-        const s = 1 + Math.sin(elapsed * 7) * 0.1;
-        this.interactRing.scale.setScalar(s);
-      } else {
-        this.interactRing.visible = false;
       }
     }
 
@@ -1068,27 +1097,39 @@ export class WorldBuilder {
           bv.arcCore.rotation.set(elapsed * 18, elapsed * 24, 0);
         }
 
-        // Re-jitter the 3 jagged 3D lightning bolt lines across the breaker busbars
-        for (let l = 0; l < bv.arcLines.length; l++) {
-          const line = bv.arcLines[l];
-          line.visible = arcOn && (l === 0 || bv.burstTimer > 0.04);
-          if (!line.visible) continue;
-          const posAttr = line.geometry.getAttribute('position') as THREE.BufferAttribute;
-          const segs = posAttr.count;
-          const yStart = -0.22 + l * 0.14;
-          const yEnd = 0.26 - l * 0.1;
-          for (let p = 0; p < segs; p++) {
-            const t = p / (segs - 1);
+        // Position 12 thick volumetric 3D lightning-bolt beam segments (2 jagged 6-segment bolts!)
+        for (let bolt = 0; bolt < 2; bolt++) {
+          const boltOn = arcOn && (bolt === 0 || bv.burstTimer > 0.04);
+          const yStart = -0.26 + bolt * 0.14;
+          const yEnd = 0.28 - bolt * 0.12;
+          let prevX = -0.22;
+          let prevY = yStart;
+          let prevZ = 0.04;
+          for (let s = 0; s < 6; s++) {
+            const seg = bv.arcSegments[bolt * 6 + s];
+            seg.visible = boltOn;
+            if (!boltOn) continue;
+            const t = (s + 1) / 6;
             const midMask = Math.sin(t * Math.PI);
-            const jx = Math.sin(elapsed * 118 + p * 17.3 + l * 9.1 + i * 4) * 0.22 * midMask;
-            const jy = yStart + (yEnd - yStart) * t + Math.cos(elapsed * 97 + p * 11.7 + l * 5) * 0.07 * midMask;
-            const jz = 0.04 + Math.abs(Math.sin(elapsed * 131 + p * 7.9 + l * 13)) * 0.22 * midMask;
-            posAttr.setXYZ(p, (t - 0.5) * 0.34 + jx, jy, jz);
+            const nx = -0.22 + t * 0.44 + Math.sin(elapsed * 124 + s * 17.3 + bolt * 9.1 + i * 4) * 0.18 * midMask;
+            const ny = yStart + (yEnd - yStart) * t + Math.cos(elapsed * 98 + s * 11.7 + bolt * 5) * 0.12 * midMask;
+            const nz = 0.04 + Math.abs(Math.sin(elapsed * 137 + s * 7.9 + bolt * 13)) * 0.28 * midMask;
+
+            const dx = nx - prevX;
+            const dy = ny - prevY;
+            const dz = nz - prevZ;
+            const len = Math.max(0.02, Math.hypot(dx, dy, dz));
+            seg.position.set((prevX + nx) * 0.5, (prevY + ny) * 0.5, (prevZ + nz) * 0.5);
+            this.sparkLook.set(nx, ny, nz);
+            seg.lookAt(bv.arcGroup.localToWorld(this.sparkLook.clone()));
+            seg.scale.set(bolt === 0 ? 1.0 : 0.72, bolt === 0 ? 1.0 : 0.72, len);
+            prevX = nx;
+            prevY = ny;
+            prevZ = nz;
           }
-          posAttr.needsUpdate = true;
         }
 
-        bv.light.intensity = bv.burstTimer > 0 ? 14 + Math.sin(elapsed * 110) * 5 : idleCrackle ? 7.2 : 1.1;
+        bv.light.intensity = bv.burstTimer > 0 ? 18 + Math.sin(elapsed * 115) * 6 : idleCrackle ? 8.5 : 1.4;
       }
 
       // Step & render flying hot electrical sparks with gravity + concrete floor bounce
@@ -1205,7 +1246,6 @@ export class WorldBuilder {
     this.exitDoorLeafL = null;
     this.exitDoorLeafR = null;
     this.exitLight = null;
-    this.interactRing = null;
   }
 
   dispose(): void {

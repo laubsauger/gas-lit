@@ -4,19 +4,25 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 export type ModelKey =
   | 'worker'
   | 'airlock-door'
+  | 'vault-door'
+  | 'cage-gate'
   | 'pipe-manifold'
   | 'exhaust-fan'
   | 'oil-drum'
   | 'crate'
+  | 'shelf-rack'
   | 'breaker-panel';
 
 const MODEL_FILES: Record<ModelKey, string> = {
   worker: './models/worker.glb',
   'airlock-door': './models/airlock-door.glb',
+  'vault-door': './models/vault-door.glb',
+  'cage-gate': './models/cage-gate.glb',
   'pipe-manifold': './models/pipe-manifold.glb',
   'exhaust-fan': './models/exhaust-fan.glb',
   'oil-drum': './models/oil-drum.glb',
   crate: './models/crate.glb',
+  'shelf-rack': './models/shelf-rack.glb',
   'breaker-panel': './models/breaker-panel.glb',
 };
 
@@ -43,6 +49,10 @@ export class ModelLibrary {
               const name = obj.material.name;
               if (
                 name.startsWith('AirlockSteel') ||
+                name.startsWith('VaultSteel') ||
+                name.startsWith('VaultRust') ||
+                name.startsWith('GateSteel') ||
+                name.startsWith('RackSteel') ||
                 name.startsWith('RustFrame') ||
                 name.startsWith('FanHousing') ||
                 name.startsWith('PanelSteel')
