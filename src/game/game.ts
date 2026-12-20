@@ -4,16 +4,20 @@ import { GameLoop } from '../core/loop';
 import { createSeededRng, type SeededRng } from '../core/rng';
 import type {
   BlastEvent,
+  DeathKind,
   FloorplanDef,
   GameMode,
   GamePhase,
   HudSnapshot,
+  IncidentPolaroid,
   RendererDiagnostics,
+  RoleKind,
 } from '../core/types';
 import { ModelLibrary } from '../assets/model-library';
 import { SoundEngine } from '../audio/sound-engine';
 import { PartyCoworker } from '../entities/bot-companion';
 import { WorkerCharacter } from '../entities/character';
+import { DroppedGearSystem, type GearItemKind } from '../entities/dropped-gear';
 import { FLOORPLANS } from '../level/floorplans';
 import { hasLineOfSight } from '../level/collision';
 import { AirflowLinesSystem } from '../render/airflow-lines';
@@ -82,6 +86,7 @@ export class TinderGame {
   private readonly gasVis: GasVisualizer;
   private readonly airflowLines: AirflowLinesSystem;
   private readonly gore: GoreVfxSystem;
+  private readonly droppedGear = new DroppedGearSystem();
   private readonly worldIcons = new WorldIconsSystem();
   private readonly sound = new SoundEngine();
   private readonly input: InputController;
@@ -108,11 +113,23 @@ export class TinderGame {
   private smokeAlarmTimer = 0;
 
   private deathsTotal = 0;
+  private deathKind: DeathKind = 'blast';
   private deathHeadline = 'OSHA INCIDENT #409';
   private deathDetail = '';
   private awardTitle = '';
   private awardLine = '';
   private victoryTimeSec = 0;
+
+  private rolePreference: RoleKind | 'random' = 'random';
+  private playerRole: RoleKind = 'all-in-one';
+  private hasMatches = true;
+  private hasMeter = true;
+  private hasWrench = true;
+  private botGear: GearItemKind[] = ['meter', 'wrench'];
+
+  private incidentPolaroid: IncidentPolaroid | null = null;
+  private polaroidTimer = 0;
+  private polaroidSeq = 1;
 
   private lastLelPercent = 0;
   private smoothLelPercent = 0;
@@ -144,6 +161,7 @@ export class TinderGame {
     this.scene.add(this.gasVis.group);
     this.scene.add(this.airflowLines.group);
     this.scene.add(this.gore.group);
+    this.scene.add(this.droppedGear.group);
     this.scene.add(this.worldIcons.group);
 
     this.player = new WorkerCharacter({
@@ -164,7 +182,7 @@ export class TinderGame {
 
     this.input = new InputController(this.canvas, () => this.sound.unlock());
     this.hud = new HudController(this.hudRoot, {
-      onStart: (mode) => this.startMode(mode),
+      onStart: (mode, rolePref) => this.startMode(mode, rolePref),
       onRetry: () => this.restartCurrentLevel(false),
       onNextLevel: () => this.advanceLevel(),
       onToggleMute: () => {
@@ -238,17 +256,23 @@ export class TinderGame {
     this.scene.add(moonKey);
   }
 
-  private startMode(mode: GameMode): void {
+  private startMode(mode: GameMode, rolePref: RoleKind | 'random' = 'random'): void {
     this.sound.unlock();
     this.mode = mode;
+    this.rolePreference = rolePref;
     this.deathsTotal = 0;
     this.loadLevel(0, true);
     this.phase = 'playing';
-    this.sound.playMatchStrike(this.rng);
-    this.showBanner(
-      mode === 'party' ? 'PARTY CHAOS — STICK WITH THE LIGHT!' : 'STRUCK MATCH #1 — WATCH THE GAS!',
-      2.6,
-    );
+    if (this.hasMatches) this.sound.playMatchStrike(this.rng);
+    const roleBanner =
+      mode !== 'party'
+        ? 'STRUCK MATCH #1 — WATCH THE GAS!'
+        : this.playerRole === 'torch-bearer'
+          ? 'YOU ARE TORCH BEARER — NO METER! KEEP CREW ALIVE!'
+          : this.playerRole === 'meter-tech'
+            ? 'YOU ARE METER TECH — NO MATCHES! STICK WITH THE LIGHT!'
+            : 'YOU ARE WRENCH GRUNT — CRANK VALVES & LOOT GEAR!';
+    this.showBanner(roleBanner, 3.0);
   }
 
   private advanceLevel(): void {
@@ -284,13 +308,13 @@ export class TinderGame {
     this.worldIcons.rebuildForLevel(this.hazards);
 
     this.gore.clearTransientParticles();
+    this.droppedGear.clear();
     if (clearCrimeScene) {
       this.gore.clearPersistentCrimeScene();
     }
 
     this.timerSec = this.currentPlan.timeLimitSec;
     this.matchesMax = this.currentPlan.matchesStart;
-    this.matchesLeft = this.matchesMax - 1; // 1st match already lit in hand!
     this.wasProbing = false;
     this.killcamTimer = 0;
     this.blastSlowMoTimer = 0;
@@ -298,16 +322,40 @@ export class TinderGame {
     this.lastLelPercent = 0;
     this.smoothLelPercent = 0;
     this.chokeTimer = 0;
+    this.incidentPolaroid = null;
+    this.polaroidTimer = 0;
     this.nearestInteractPos = null;
 
-    this.player.spawnAt(this.currentPlan.spawn.x, this.currentPlan.spawn.z, true, 22);
+    // Assign Asymmetric Crew Roles in Party Chaos (full kit in Solo Gauntlet!)
+    if (this.mode === 'party') {
+      const roles: RoleKind[] = ['torch-bearer', 'meter-tech', 'wrench-grunt'];
+      this.playerRole =
+        this.rolePreference === 'random' ? this.rng.pick(roles) : this.rolePreference;
+      this.hasMatches = this.playerRole === 'torch-bearer';
+      this.hasMeter = this.playerRole === 'meter-tech';
+      this.hasWrench = this.playerRole === 'wrench-grunt';
+      const remaining: GearItemKind[] = [];
+      if (!this.hasMatches) remaining.push('matches');
+      if (!this.hasMeter) remaining.push('meter');
+      if (!this.hasWrench) remaining.push('wrench');
+      this.botGear = [remaining[0] ?? 'meter', remaining[1] ?? 'wrench'];
+    } else {
+      this.playerRole = 'all-in-one';
+      this.hasMatches = true;
+      this.hasMeter = true;
+      this.hasWrench = true;
+      this.botGear = ['meter', 'wrench'];
+    }
 
-    // Spawn 2 clueless expendable OSHA Coworker NPCs in BOTH Solo & Party Chaos!
-    // In Solo, they add room-discovery & doorway back-blast dark comedy!
+    this.matchesLeft = this.hasMatches ? this.matchesMax - 1 : 0;
+    this.player.spawnAt(this.currentPlan.spawn.x, this.currentPlan.spawn.z, this.hasMatches, 22);
+
+    // Spawn 2 OSHA coworkers (in Party Chaos, whichever coworker holds 'matches' carries the live flame!)
     for (let i = 0; i < this.bots.length; i++) {
       const bot = this.bots[i];
       const sp = this.currentPlan.partySpawns[(i + 1) % this.currentPlan.partySpawns.length];
-      bot.spawn(sp.x, sp.z, false);
+      const botStartsLit = this.mode === 'party' && this.botGear[i] === 'matches';
+      bot.spawn(sp.x, sp.z, botStartsLit);
     }
 
     // Pre-warm fluid puddles and leaks for 1.8s so swirling vapor pockets exist behind closed doors
@@ -328,6 +376,38 @@ export class TinderGame {
   private showBanner(text: string, sec = 2.0): void {
     this.statusBanner = text;
     this.statusBannerTimer = sec;
+  }
+
+  private pushPolaroid(victim: string, kind: DeathKind, caption: string): void {
+    this.incidentPolaroid = {
+      id: this.polaroidSeq++,
+      victim,
+      kind,
+      caption,
+    };
+    this.polaroidTimer = 3.8;
+  }
+
+  private triggerPlayerSignatureDeath(
+    kind: 'electrocution' | 'asphyxiation' | 'airlock-crush',
+    headline: string,
+    detail: string,
+    awardTitle: string,
+    awardLine: string,
+  ): void {
+    this.player.startSignatureDeath(kind);
+    this.deathsTotal++;
+    this.deathKind = kind;
+    this.deathHeadline = headline;
+    this.deathDetail = detail;
+    this.awardTitle = awardTitle;
+    this.awardLine = awardLine;
+    this.phase = 'killcam';
+    this.killcamTimer = 2.1;
+    this.blastSlowMoTimer = 0;
+    this.smokeAlarmTimer = 1.9;
+    this.loop.setSlowMo(0.42);
+    this.cameraRig.enterKillcam(this.player.x, this.player.z);
   }
 
   private stepSim(dt: number, elapsed: number): void {
@@ -357,6 +437,16 @@ export class TinderGame {
       this.statusBannerTimer = Math.max(0, this.statusBannerTimer - dt);
       if (this.statusBannerTimer <= 0) this.statusBanner = '';
     }
+    if (this.polaroidTimer > 0) {
+      this.polaroidTimer = Math.max(0, this.polaroidTimer - dt);
+      if (this.polaroidTimer <= 0) this.incidentPolaroid = null;
+    }
+
+    // Always step any active 3D slapstick death animations (X-ray fry, dizzy faceplant, airlock squish!)
+    this.player.stepSignatureDeath(dt, elapsed);
+    for (const bot of this.bots) {
+      bot.character.stepSignatureDeath(dt, elapsed);
+    }
 
     // Escalate leak pressure smoothly as the round clock counts down
     const timeFrac = 1 - Math.max(0, this.timerSec / this.currentPlan.timeLimitSec);
@@ -377,16 +467,18 @@ export class TinderGame {
         );
       }
 
-      // Physical Handheld Gas Probe (hold Space to extend wand forward and sample ahead!)
-      const isProbing = snap.probeDown && this.player.alive && !this.player.ghostMode;
+      // Physical Handheld Gas Probe (requires Gas Meter in Asymmetric Party mode!)
+      const isProbing = snap.probeDown && this.hasMeter && this.player.alive && !this.player.ghostMode;
       if (isProbing !== this.wasProbing) {
         this.wasProbing = isProbing;
         this.sound.playProbeClick(isProbing);
       }
 
-      // E = Tactical Strike OR Snuff Match (snuff to sneak safely through scanned gas in the dark!)
+      // E = Tactical Strike OR Snuff Match (requires Matchbook!)
       if (snap.strikePressed && this.player.alive) {
-        if (this.player.flame.lit) {
+        if (!this.hasMatches) {
+          this.showBanner('NO MATCHES — STICK BY TORCH BEARER OR LOOT THEIR BODY!', 1.8);
+        } else if (this.player.flame.lit) {
           this.player.flame.extinguish();
           this.sound.playFlameBlowout();
           this.showBanner('MATCH SNUFFED — SAFE TO CROSS GAS IN THE DARK', 1.6);
@@ -401,7 +493,7 @@ export class TinderGame {
       }
 
       // Q = Toss Lit Match forward (crack a door, toss match in, slam door to burn off a room!)
-      if (snap.tossPressed && this.player.alive && this.player.flame.lit) {
+      if (snap.tossPressed && this.player.alive && this.hasMatches && this.player.flame.lit) {
         this.player.flame.extinguish();
         this.player.triggerSlap();
         this.gore.launchTossedMatch(
@@ -429,10 +521,11 @@ export class TinderGame {
           Math.cos(this.player.yaw) * 11,
         );
 
+        const interactReach = this.hasWrench ? 2.25 : 1.6;
         const interacted = this.hazards.tryInteract(
           this.player.x,
           this.player.z,
-          1.6,
+          interactReach,
           this.currentPlan.walls,
           this.fluid,
         );
@@ -443,14 +536,15 @@ export class TinderGame {
           if (interacted.events.fanToggled) this.sound.playSwitchSnap(true);
           if (interacted.events.valveShut) this.sound.playSwitchSnap(false);
         } else {
-          // Try shoving a clueless coworker!
+          // Try shoving a clueless coworker (Wrench Grunt gets massive knockback!)
+          const shoveForce = this.hasWrench ? 18 : 12;
           for (const bot of this.bots) {
             if (!bot.character.alive) continue;
             const d = Math.hypot(bot.character.x - reachX, bot.character.z - reachZ);
             if (d < 1.6) {
               const dx = (bot.character.x - this.player.x) / Math.max(0.2, d);
               const dz = (bot.character.z - this.player.z) / Math.max(0.2, d);
-              bot.character.applyKnockback(dx * 12, dz * 12);
+              bot.character.applyKnockback(dx * shoveForce, dz * shoveForce);
               this.sound.playShove(this.rng);
               this.showBanner(`SHOVED ${bot.character.name}!`, 1.4);
             }
@@ -479,35 +573,36 @@ export class TinderGame {
           this.currentPlan.walls,
           this.hazards.doorColliders,
           this.fluid,
-          snap.probeDown,
+          snap.probeDown && this.hasMeter,
         );
 
         const noseProbe = this.fluid.probe(this.player.x, this.player.z);
-        // Physical Gas Meter reads tight ~1.35m proximity OR the extended handheld Probe Wand tip!
-        let meterLel = Math.max(noseProbe.lelRatio, flameResult.lelRatio);
-        if (this.player.probing) {
-          const tipProbe = this.fluid.probe(this.player.probeWorldX, this.player.probeWorldZ);
-          meterLel = Math.max(meterLel * 0.45, tipProbe.lelRatio);
-          // Sample 4 tight points around the probe intake (0.55m) for responsive directional feel
-          for (let k = 0; k < 4; k++) {
-            const a = (k / 4) * Math.PI * 2;
-            const sx = this.player.probeWorldX + Math.cos(a) * 0.55;
-            const sz = this.player.probeWorldZ + Math.sin(a) * 0.55;
-            if (this.fluid.isWorldPointVisible(sx, sz)) {
-              meterLel = Math.max(meterLel, this.fluid.probe(sx, sz).lelRatio * 0.92);
+        // Physical Gas Meter reads ONLY if you carry the meter!
+        let meterLel = 0;
+        if (this.hasMeter) {
+          meterLel = Math.max(noseProbe.lelRatio, flameResult.lelRatio);
+          if (this.player.probing) {
+            const tipProbe = this.fluid.probe(this.player.probeWorldX, this.player.probeWorldZ);
+            meterLel = Math.max(meterLel * 0.45, tipProbe.lelRatio);
+            for (let k = 0; k < 4; k++) {
+              const a = (k / 4) * Math.PI * 2;
+              const sx = this.player.probeWorldX + Math.cos(a) * 0.55;
+              const sz = this.player.probeWorldZ + Math.sin(a) * 0.55;
+              if (this.fluid.isWorldPointVisible(sx, sz)) {
+                meterLel = Math.max(meterLel, this.fluid.probe(sx, sz).lelRatio * 0.92);
+              }
             }
-          }
-        } else {
-          // Sensitive close-vicinity industrial gas sensor (~1.35m around player, strictly line-of-sight)
-          for (let k = 0; k < 6; k++) {
-            const a = (k / 6) * Math.PI * 2;
-            const sx = this.player.x + Math.cos(a) * 1.35;
-            const sz = this.player.z + Math.sin(a) * 1.35;
-            if (
-              this.fluid.isWorldPointVisible(sx, sz) &&
-              hasLineOfSight(this.player.x, this.player.z, sx, sz, this.currentPlan.walls, this.hazards.doorColliders)
-            ) {
-              meterLel = Math.max(meterLel, this.fluid.probe(sx, sz).lelRatio * 0.85);
+          } else {
+            for (let k = 0; k < 6; k++) {
+              const a = (k / 6) * Math.PI * 2;
+              const sx = this.player.x + Math.cos(a) * 1.35;
+              const sz = this.player.z + Math.sin(a) * 1.35;
+              if (
+                this.fluid.isWorldPointVisible(sx, sz) &&
+                hasLineOfSight(this.player.x, this.player.z, sx, sz, this.currentPlan.walls, this.hazards.doorColliders)
+              ) {
+                meterLel = Math.max(meterLel, this.fluid.probe(sx, sz).lelRatio * 0.85);
+              }
             }
           }
         }
@@ -518,7 +613,26 @@ export class TinderGame {
         this.lastInteractionHint = nearest?.hint ?? '';
         this.nearestInteractPos = nearest ? { x: nearest.x, z: nearest.z } : null;
 
-        // Diegetic Asphyxiation Feedback: heavy camera sway + coughing audio + closing dark vignette!
+        // Pick up any physically dropped gear from fallen coworkers!
+        if (this.player.alive) {
+          const looted = this.droppedGear.tryPickup(this.player.x, this.player.z);
+          if (looted) {
+            this.sound.playSwitchSnap(true);
+            if (looted.kind === 'meter') {
+              this.hasMeter = true;
+              this.showBanner(`LOOTED ${looted.ownerName}'S LEL GAS-O-METER!`, 2.2);
+            } else if (looted.kind === 'matches') {
+              this.hasMatches = true;
+              this.matchesLeft = Math.max(this.matchesLeft, 3);
+              this.showBanner(`GRABBED ${looted.ownerName}'S MATCHBOOK! PRESS [E]`, 2.2);
+            } else {
+              this.hasWrench = true;
+              this.showBanner(`GRABBED ${looted.ownerName}'S HEAVY PIPE WRENCH!`, 2.2);
+            }
+          }
+        }
+
+        // Signature Comedy Death 1: Gasoline Fume Asphyxiation Dizzy Faceplant!
         if (this.player.alive && !this.player.flame.lit && noseProbe.lelRatio > 0.78) {
           const prevCoughBeat = Math.floor(this.chokeTimer * 1.4);
           this.chokeTimer += dt;
@@ -529,31 +643,46 @@ export class TinderGame {
             this.showBanner('CHOKING ON GASOLINE FUMES — GET OUT OR VENT!', 1.0);
           }
           if (this.chokeTimer >= 3.6) {
-            this.player.killHide();
-            this.deathsTotal++;
-            this.deathHeadline = 'ASPHYXIATION INCIDENT';
-            this.deathDetail = 'You tried to hold your breath in 100% gasoline vapor instead of venting it.';
-            this.awardTitle = 'IRON LUNGS (FAILED)';
-            this.awardLine = 'Snuffing the match saves your eyebrows, not your lungs.';
-            this.phase = 'dead';
+            this.sound.playCough(this.rng);
+            this.triggerPlayerSignatureDeath(
+              'asphyxiation',
+              'ASPHYXIATION INCIDENT',
+              'You tried to hold your breath in 100% gasoline vapor instead of venting it.',
+              'IRON LUNGS (FAILED)',
+              'Snuffing the match saves your eyebrows, not your lungs.',
+            );
           }
         } else {
           this.chokeTimer = Math.max(0, this.chokeTimer - dt * 1.5);
         }
 
-        // New Way to Die: Live High-Voltage Breaker Electrocution!
+        // Signature Comedy Death 2: High-Voltage X-Ray Electro-Fry!
         if (this.player.alive && this.hazards.checkElectrocution(this.player.x, this.player.z)) {
           this.sound.playElectricZap(this.rng);
+          this.sound.playElectricCrackle(this.rng, 1.0);
           this.triggerComicFlash();
-          this.cameraRig.addTrauma(0.65);
-          this.gore.spawnComedicGibs(this.player.x, this.player.z, 0, 1, false, this.fluid, this.rng);
-          this.player.killHide();
-          this.deathsTotal++;
-          this.deathHeadline = 'HIGH-VOLTAGE FRY';
-          this.deathDetail = 'You hugged an exposed sparking electrical panel.';
-          this.awardTitle = 'HUMAN CIRCUIT BREAKER';
-          this.awardLine = 'OSHA recommends at least 3 feet of clearance and rubber boots.';
-          this.phase = 'dead';
+          this.cameraRig.addTrauma(0.62);
+          this.triggerPlayerSignatureDeath(
+            'electrocution',
+            'HIGH-VOLTAGE X-RAY FRY',
+            'You hugged an exposed 480V sparking electrical junction box.',
+            'HUMAN CIRCUIT BREAKER',
+            'OSHA recommends at least 3 feet of clearance and rubber boots.',
+          );
+        }
+
+        // Signature Comedy Death 3: Pneumatic Airlock / Vault Door Squish!
+        if (this.player.alive && this.hazards.checkDoorCrush(this.player.x, this.player.z)) {
+          this.sound.playDoorSlam(this.rng);
+          this.sound.playWetSplat(this.rng);
+          this.cameraRig.addTrauma(0.55);
+          this.triggerPlayerSignatureDeath(
+            'airlock-crush',
+            'PNEUMATIC DOOR PANCAKE',
+            'You stood directly inside a 600-pound slamming blast door.',
+            'TWO-DIMENSIONAL EMPLOYEE',
+            'You now fit comfortably underneath closed office doors.',
+          );
         }
 
         if (flameResult.blewOut) {
@@ -584,9 +713,10 @@ export class TinderGame {
         }
       }
 
-      // Update OSHA Coworker NPCs in BOTH Solo & Party Chaos!
+      // Update OSHA Coworker NPCs + check coworker electrocution/airlock-crush + drop their gear on death!
       let aliveCount = this.player.alive ? 1 : 0;
-      for (const bot of this.bots) {
+      for (let bi = 0; bi < this.bots.length; bi++) {
+        const bot = this.bots[bi];
         const res = bot.update(
           dt,
           elapsed,
@@ -600,6 +730,22 @@ export class TinderGame {
           this.fluid,
           this.rng,
         );
+        if (bot.character.alive && this.hazards.checkElectrocution(bot.character.x, bot.character.z)) {
+          bot.character.startSignatureDeath('electrocution');
+          this.sound.playElectricZap(this.rng);
+          this.pushPolaroid(bot.character.name, 'electrocution', 'Fried by exposed 480V junction box!');
+          if (this.mode === 'party') {
+            this.droppedGear.dropGear(this.botGear[bi] ?? 'meter', bot.character.name, bot.character.x, bot.character.z, 0.7, 0.7);
+          }
+        } else if (bot.character.alive && this.hazards.checkDoorCrush(bot.character.x, bot.character.z)) {
+          bot.character.startSignatureDeath('airlock-crush');
+          this.sound.playDoorSlam(this.rng);
+          this.sound.playWetSplat(this.rng);
+          this.pushPolaroid(bot.character.name, 'airlock-crush', 'Flattened inside slamming blast door!');
+          if (this.mode === 'party') {
+            this.droppedGear.dropGear(this.botGear[bi] ?? 'meter', bot.character.name, bot.character.x, bot.character.z, -0.7, 0.7);
+          }
+        }
         if (res.reachedExit) {
           this.showBanner(`${bot.character.name} ESCAPED!`, 1.8);
         }
@@ -649,6 +795,7 @@ export class TinderGame {
     this.airflowLines.update(dt, this.fluid, this.player.x, this.player.z, this.player.flame.lit, this.rng);
     this.gasVis.update(dt);
     this.gore.update(dt, this.fluid, this.currentPlan.walls, this.hazards.doorColliders, this.rng);
+    this.droppedGear.update(dt, elapsed, this.currentPlan.walls, this.hazards.doorColliders);
     this.world.sync(
       this.hazards,
       elapsed,
@@ -706,8 +853,11 @@ export class TinderGame {
 
     const lethalRadius = 3.6 + blast.intensity * 0.1;
 
-    // 2. Check coworkers caught in blast (ONLY if line-of-sight isn't blocked by a wall/closed door!)
-    for (const bot of this.bots) {
+    const blastDeathKind: DeathKind = blast.culprit.toLowerCase().includes('propane') ? 'propane' : 'blast';
+
+    // 2. Check coworkers caught in blast (drop their tools + pop corner OSHA Incident Polaroid!)
+    for (let bi = 0; bi < this.bots.length; bi++) {
+      const bot = this.bots[bi];
       if (!bot.character.alive) continue;
       const dx = bot.character.x - blast.x;
       const dz = bot.character.z - blast.z;
@@ -726,6 +876,14 @@ export class TinderGame {
         );
         bot.character.killHide();
         this.sound.playWetSplat(this.rng);
+        this.pushPolaroid(
+          bot.character.name,
+          blastDeathKind,
+          blastDeathKind === 'propane' ? 'Torpedoed by runaway propane!' : 'Vaporized in gasoline flashover!',
+        );
+        if (this.mode === 'party') {
+          this.droppedGear.dropGear(this.botGear[bi] ?? 'meter', bot.character.name, bot.character.x, bot.character.z, nx, nz);
+        }
         this.showBanner(`${bot.character.name} VAPORIZED!`, 2.0);
       } else if (d < lethalRadius + 2.4 && hasLineOfSight(blast.x, blast.z, bot.character.x, bot.character.z, this.currentPlan.walls, this.hazards.doorColliders)) {
         const nx = dx / Math.max(0.2, d);
@@ -763,6 +921,7 @@ export class TinderGame {
         this.deathsTotal++;
 
         const award = this.rng.pick(DEATH_AWARDS);
+        this.deathKind = blastDeathKind;
         this.deathHeadline = this.rng.pick(DEATH_HEADLINES);
         this.deathDetail = `${blast.cause}. Culprit: ${blast.culprit}.`;
         this.awardTitle = award.title;
@@ -895,8 +1054,14 @@ export class TinderGame {
       muted: this.sound.isMuted(),
       interactionHint: this.lastInteractionHint,
       statusBanner: this.statusBanner,
+      deathKind: this.deathKind,
       deathHeadline: this.deathHeadline,
       deathDetail: this.deathDetail,
+      incidentPolaroid: this.incidentPolaroid,
+      playerRole: this.playerRole,
+      hasMatches: this.hasMatches,
+      hasMeter: this.hasMeter,
+      hasWrench: this.hasWrench,
       awardTitle: this.awardTitle,
       awardLine: this.awardLine,
       victoryTimeSec: this.victoryTimeSec,

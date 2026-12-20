@@ -660,6 +660,157 @@ body,
   to { transform: scale(1.06, 1.1) rotate(3deg); }
 }
 
+/* Pillar A & B: Corner OSHA Incident Polaroid, Illustrated Death Posters, Role Chips & Gear Lock Cover */
+.hud-left-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.role-badge {
+  margin-top: 6px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: rgba(244, 185, 26, 0.16);
+  border: 1px solid rgba(244, 185, 26, 0.45);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  color: #fde047;
+  letter-spacing: 0.05em;
+}
+
+.incident-polaroid {
+  pointer-events: none;
+  animation: polaroidPop 0.28s cubic-bezier(0.2, 1.35, 0.4, 1) forwards;
+}
+
+.polaroid-frame {
+  width: 196px;
+  background: #ece5d5;
+  color: #16181f;
+  padding: 7px 7px 9px;
+  border-radius: 4px;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.72);
+  transform: rotate(-2.2deg);
+  border: 1px solid rgba(0, 0, 0, 0.25);
+}
+
+.polaroid-tag {
+  font-family: var(--font-display);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: #b91c1c;
+  margin-bottom: 4px;
+}
+
+.polaroid-caption {
+  margin-top: 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.25;
+  color: #1c1f26;
+}
+
+.death-poster-wrap {
+  width: 220px;
+  margin: 0 auto 12px;
+  padding: 6px;
+  border-radius: 10px;
+  background: #0d1016;
+  border: 2px solid rgba(255, 46, 76, 0.55);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+}
+
+.death-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+
+.matchbook-card,
+.gas-meter-casing {
+  position: relative;
+}
+
+.gear-locked-cover {
+  display: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: rgba(10, 12, 16, 0.86);
+  backdrop-filter: blur(2px);
+  z-index: 6;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #f4b91a;
+  border: 2px dashed rgba(244, 185, 26, 0.45);
+}
+
+.gear-locked .gear-locked-cover {
+  display: flex;
+}
+
+.role-picker {
+  display: none;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.role-picker.open {
+  display: block;
+}
+
+.role-picker-lbl {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--muted);
+  letter-spacing: 0.08em;
+  margin-bottom: 7px;
+}
+
+.role-chip-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.role-chip {
+  flex: 1;
+  min-width: 72px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.role-chip.selected {
+  background: rgba(244, 185, 26, 0.22);
+  border-color: var(--hazard);
+  color: var(--hazard);
+}
+
+@keyframes polaroidPop {
+  from { opacity: 0; transform: translateX(-22px) scale(0.88); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+
 .controls-strip {
   font-family: var(--font-mono);
   font-size: 11px;

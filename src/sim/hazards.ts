@@ -716,6 +716,20 @@ export class HazardSystem {
     return false;
   }
 
+  /** Returns true if a heavy slamming blast/vault door squishes a worker standing in the doorway gap! */
+  checkDoorCrush(wx: number, wz: number): boolean {
+    for (let i = 0; i < this.doors.length; i++) {
+      const d = this.doors[i];
+      if (d.blownOff || d.def.doorType === 'cage-grate') continue;
+      if (d.slideVel >= -0.45 || d.openProgress < 0.05 || d.openProgress > 0.55) continue;
+      const mid = this.getDoorCenter(d);
+      if (Math.hypot(wx - mid.x, wz - mid.z) < 0.65) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private syncDoorColliders(): void {
     for (let i = 0; i < this.doors.length; i++) {
       const d = this.doors[i];

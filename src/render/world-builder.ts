@@ -55,6 +55,7 @@ interface FanVisual {
 interface ValveVisual {
   wheel: THREE.Mesh;
   hissRing: THREE.Mesh;
+  dripStream: THREE.Mesh;
   valveX: number;
   valveZ: number;
 }
@@ -190,18 +191,60 @@ export class WorldBuilder {
     this.clearLevel();
     this.exitWorldPos = { x: plan.exit.x, z: plan.exit.z };
 
-    // 1. Concrete floor slab + exterior rim
+    // 1. Concrete floor slab + thick cutaway diorama concrete foundation with exposed rusty rebar rods!
     const floorGeo = this.trackGeo(new THREE.PlaneGeometry(plan.width, plan.depth));
     const floorMesh = new THREE.Mesh(floorGeo, this.mats.floor);
     floorMesh.rotation.x = -Math.PI * 0.5;
     floorMesh.receiveShadow = true;
     this.levelGroup.add(floorMesh);
 
-    const apronGeo = this.trackGeo(new THREE.BoxGeometry(plan.width + 1.4, 0.5, plan.depth + 1.4));
+    const apronGeo = this.trackGeo(new THREE.BoxGeometry(plan.width + 0.9, 0.72, plan.depth + 0.9));
     const apronMesh = new THREE.Mesh(apronGeo, this.mats.wallTop);
-    apronMesh.position.y = -0.26;
+    apronMesh.position.y = -0.37;
     apronMesh.receiveShadow = true;
     this.levelGroup.add(apronMesh);
+
+    // Concept-B protruding rusty rebar stubs jutting from the front cutaway concrete slab edge!
+    const rebarGeo = this.trackGeo(new THREE.CylinderGeometry(0.022, 0.022, 0.65, 6));
+    for (let rx = -plan.width * 0.42; rx <= plan.width * 0.42; rx += 2.3) {
+      const stub = new THREE.Mesh(rebarGeo, this.mats.doorSteel);
+      stub.rotation.x = Math.PI * 0.5;
+      stub.rotation.z = Math.sin(rx * 2.1) * 0.22;
+      stub.position.set(rx, -0.22 + Math.cos(rx) * 0.08, plan.depth * 0.5 + 0.55);
+      this.levelGroup.add(stub);
+    }
+    for (let rz = -plan.depth * 0.38; rz <= plan.depth * 0.38; rz += 2.4) {
+      const stub = new THREE.Mesh(rebarGeo, this.mats.doorSteel);
+      stub.rotation.z = Math.PI * 0.5;
+      stub.rotation.y = Math.sin(rz * 1.7) * 0.2;
+      stub.position.set(-plan.width * 0.5 - 0.55, -0.22 + Math.sin(rz) * 0.08, rz);
+      this.levelGroup.add(stub);
+    }
+
+    // Scattered concrete rubble chunks & fallen industrial papers along room edges (Concept A/B lived-in ground!)
+    const rubbleGeo = this.trackGeo(new THREE.DodecahedronGeometry(0.11, 0));
+    const paperGeo = this.trackGeo(new THREE.PlaneGeometry(0.28, 0.2));
+    const paperMat = this.trackMat(new MeshStandardNodeMaterial({ color: 0xbfb49b, roughness: 0.92 }));
+    for (let k = 0; k < 28; k++) {
+      const rx = ((k * 7.31) % (plan.width - 2.6)) - (plan.width * 0.5 - 1.3);
+      const rz = ((k * 5.17) % (plan.depth - 2.6)) - (plan.depth * 0.5 - 1.3);
+      if (k % 3 === 0) {
+        const paper = new THREE.Mesh(paperGeo, paperMat);
+        paper.rotation.x = -Math.PI * 0.5;
+        paper.rotation.z = k * 1.3;
+        paper.position.set(rx, 0.011, rz);
+        paper.receiveShadow = true;
+        this.levelGroup.add(paper);
+      } else {
+        const chunk = new THREE.Mesh(rubbleGeo, this.mats.wallTop);
+        chunk.scale.set(0.6 + (k % 3) * 0.45, 0.35 + (k % 2) * 0.25, 0.65 + ((k + 1) % 3) * 0.38);
+        chunk.rotation.set(k * 0.7, k * 1.1, k * 0.4);
+        chunk.position.set(rx, 0.04, rz);
+        chunk.castShadow = true;
+        chunk.receiveShadow = true;
+        this.levelGroup.add(chunk);
+      }
+    }
 
     // 2. Concept A & B Cutaway Architecture: front south/west exterior walls cut low (0.44m)
     // so the 3/4 isometric camera looks cleanly INTO the diorama without wall occlusion!
@@ -590,7 +633,23 @@ export class WorldBuilder {
       wheel.castShadow = true;
       this.levelGroup.add(wheel);
 
-      this.valveVisuals.push({ wheel, hissRing, valveX: l.def.valveX, valveZ: l.def.valveZ });
+      // Active dripping glossy liquid gasoline stream pouring down from the brass leak nozzle (Concept A detail!)
+      const dripMat = this.trackMat(
+        new MeshStandardNodeMaterial({
+          color: 0xd6e8ee,
+          emissive: 0x3b5866,
+          emissiveIntensity: 0.45,
+          transparent: true,
+          opacity: 0.62,
+          roughness: 0.08,
+          metalness: 0.3,
+        }),
+      );
+      const dripStream = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.022, 0.048, 0.92, 8)), dripMat);
+      dripStream.position.set(l.def.x + l.def.dirX * 0.22, 0.46, l.def.z + l.def.dirZ * 0.22);
+      this.levelGroup.add(dripStream);
+
+      this.valveVisuals.push({ wheel, hissRing, dripStream, valveX: l.def.valveX, valveZ: l.def.valveZ });
     }
 
     // 8. Burping Boilers with Pressure Gauge Needle
@@ -998,9 +1057,11 @@ export class WorldBuilder {
         Boolean(highlightPos) && Math.hypot(highlightPos!.x - v.valveX, highlightPos!.z - v.valveZ) < 0.7;
       v.wheel.scale.setScalar(isTargeted ? 1.12 + Math.sin(elapsed * 8) * 0.06 : 1.0);
       v.hissRing.visible = !sealed;
+      v.dripStream.visible = !sealed;
       if (!sealed) {
         const pulse = 0.6 + ((elapsed * 3.2 + i * 0.4) % 1) * 1.1;
         v.hissRing.scale.setScalar(pulse);
+        v.dripStream.scale.set(0.85 + Math.sin(elapsed * 22 + i) * 0.25, 1, 0.85 + Math.cos(elapsed * 19) * 0.25);
       }
     }
 

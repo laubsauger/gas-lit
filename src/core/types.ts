@@ -2,6 +2,17 @@ export type GameMode = 'solo' | 'party';
 
 export type GamePhase = 'title' | 'playing' | 'killcam' | 'dead' | 'victory';
 
+export type DeathKind = 'blast' | 'electrocution' | 'asphyxiation' | 'airlock-crush' | 'propane';
+
+export type RoleKind = 'all-in-one' | 'torch-bearer' | 'meter-tech' | 'wrench-grunt';
+
+export interface IncidentPolaroid {
+  id: number;
+  victim: string;
+  kind: DeathKind;
+  caption: string;
+}
+
 export interface Vec2 {
   x: number;
   z: number;
@@ -199,8 +210,14 @@ export interface HudSnapshot {
   muted: boolean;
   interactionHint: string;
   statusBanner: string;
+  deathKind: DeathKind;
   deathHeadline: string;
   deathDetail: string;
+  incidentPolaroid: IncidentPolaroid | null;
+  playerRole: RoleKind;
+  hasMatches: boolean;
+  hasMeter: boolean;
+  hasWrench: boolean;
   awardTitle: string;
   awardLine: string;
   victoryTimeSec: number;

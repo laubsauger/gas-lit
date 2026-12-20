@@ -50,12 +50,16 @@ export class WorkerCharacter {
   private readonly panicBadge: THREE.Mesh;
   private readonly suitMat: MeshStandardNodeMaterial;
   private readonly ghostableMats: THREE.MeshStandardMaterial[] = [];
+  private readonly origMatColors: number[] = [];
   private workerMesh: THREE.Group | null = null;
   private readonly cfg: CharacterConfig;
 
   private walkPhase = 0;
   private slapAnim = 0;
   private panicLevel = 0;
+  /** Signature comedy death animation state (keeps body visible for 0.85s slapstick gag!) */
+  private deathAnimKind: 'none' | 'electrocution' | 'asphyxiation' | 'airlock-crush' = 'none';
+  private deathAnimTimer = 0;
   private readonly ownedGeo: THREE.BufferGeometry[] = [];
   private readonly ownedMat: THREE.Material[] = [];
 
@@ -190,7 +194,9 @@ export class WorkerCharacter {
     root.rotation.y = Math.PI;
     this.workerMesh = root;
     this.ghostableMats.length = 0;
+    this.origMatColors.length = 0;
     this.ghostableMats.push(...tintableMaterials);
+    for (const m of tintableMaterials) this.origMatColors.push(m.color.getHex());
     this.bodyPivot.add(root);
   }
 
@@ -222,12 +228,19 @@ export class WorkerCharacter {
     this.probeWorldZ = z;
     this.probing = false;
     this.probeGroup.visible = false;
+    this.deathAnimKind = 'none';
+    this.deathAnimTimer = 0;
 
     this.group.visible = true;
     this.bodyPivot.scale.set(1, 1, 1);
     this.bodyPivot.position.set(0, 0, 0);
     this.bodyPivot.rotation.set(0, 0, 0);
     this.panicBadge.visible = false;
+    this.suitMat.color.setHex(this.cfg.suitColor);
+    for (let i = 0; i < this.ghostableMats.length; i++) {
+      const hex = this.origMatColors[i];
+      if (hex !== undefined) this.ghostableMats[i].color.setHex(hex);
+    }
     this.setGhostVisuals(false);
 
     if (startLit) {
@@ -266,7 +279,80 @@ export class WorkerCharacter {
   killHide(): void {
     this.alive = false;
     this.flame.extinguish();
+    this.probeGroup.visible = false;
+    this.deathAnimKind = 'none';
     this.group.visible = false;
+  }
+
+  /**
+   * Starts a signature slapstick 3D death animation (X-ray electro-fry strobe, toxic dizzy
+   * faceplant, or pneumatic airlock squish!) keeping the victim visible on the floor!
+   */
+  startSignatureDeath(kind: 'electrocution' | 'asphyxiation' | 'airlock-crush'): void {
+    this.alive = false;
+    this.flame.extinguish();
+    this.probeGroup.visible = false;
+    this.panicBadge.visible = false;
+    this.deathAnimKind = kind;
+    this.deathAnimTimer = 0;
+    this.group.visible = true;
+    if (kind === 'airlock-crush') {
+      this.bodyPivot.scale.set(1.55, 0.14, 1.48);
+      this.bodyPivot.position.set(0, 0.04, 0);
+    }
+  }
+
+  stepSignatureDeath(dt: number, elapsed: number): void {
+    if (this.deathAnimKind === 'none') return;
+    this.deathAnimTimer += dt;
+    const t = this.deathAnimTimer;
+
+    if (this.deathAnimKind === 'electrocution') {
+      if (t < 0.78) {
+        // Classic cartoon X-ray high-voltage skeleton strobe + wild jitter + flailing arms!
+        const strobe = Math.sin(elapsed * 58) > 0;
+        const jx = Math.sin(elapsed * 95) * 0.09;
+        const jz = Math.cos(elapsed * 83) * 0.09;
+        this.bodyPivot.position.set(jx, 0.08 + Math.abs(Math.sin(elapsed * 42)) * 0.14, jz);
+        this.bodyPivot.rotation.set(0, Math.sin(elapsed * 50) * 0.25, Math.cos(elapsed * 46) * 0.18);
+        this.flameArmPivot.rotation.set(-1.35, 0.35, -0.5);
+        this.freeArmPivot.rotation.set(-1.35, -0.35, 0.5);
+        for (const m of this.ghostableMats) {
+          m.emissive.setHex(strobe ? 0x6ef2ff : 0x050810);
+          m.emissiveIntensity = strobe ? 6.5 : 0.0;
+        }
+        this.suitMat.emissive.setHex(strobe ? 0x6ef2ff : 0x050810);
+        this.suitMat.emissiveIntensity = strobe ? 6.5 : 0.0;
+      } else {
+        // Collapse into a charred smoking heap!
+        const fall = Math.min(1, (t - 0.78) / 0.25);
+        this.bodyPivot.position.set(0, 0.06, 0);
+        this.bodyPivot.rotation.set(fall * Math.PI * 0.48, 0, fall * 0.22);
+        for (const m of this.ghostableMats) {
+          m.color.setHex(0x18191d);
+          m.emissive.setHex(0x4a1608);
+          m.emissiveIntensity = Math.max(0, 0.8 - (t - 0.78) * 0.35);
+        }
+        this.suitMat.color.setHex(0x18191d);
+        this.suitMat.emissiveIntensity = 0;
+      }
+    } else if (this.deathAnimKind === 'asphyxiation') {
+      // Dramatic toxic-green dizzy spin -> straight faceplant!
+      const spinT = Math.min(1, t / 0.55);
+      const fallT = Math.min(1, Math.max(0, (t - 0.42) / 0.32));
+      this.bodyPivot.rotation.set(fallT * Math.PI * 0.49, spinT * Math.PI * 2.2, Math.sin(t * 18) * 0.22 * (1 - fallT));
+      this.bodyPivot.position.set(0, 0.05 * (1 - fallT) + 0.12 * fallT, 0);
+      this.flameArmPivot.rotation.set(-0.9, -0.45, 0.4);
+      this.freeArmPivot.rotation.set(-0.9, 0.45, -0.4);
+      for (const m of this.ghostableMats) {
+        m.emissive.setHex(0x3a6b18);
+        m.emissiveIntensity = 0.55;
+      }
+    } else if (this.deathAnimKind === 'airlock-crush') {
+      // Squished accordion puddle wiggle!
+      const wob = Math.exp(-t * 5) * Math.sin(t * 28) * 0.18;
+      this.bodyPivot.scale.set(1.55 + wob, 0.14, 1.48 - wob);
+    }
   }
 
   triggerSlap(): void {

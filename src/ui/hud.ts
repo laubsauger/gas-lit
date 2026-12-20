@@ -1,13 +1,28 @@
-import type { GameMode, HudSnapshot } from '../core/types';
+import type { DeathKind, GameMode, HudSnapshot, RoleKind } from '../core/types';
 
 export interface HudCallbacks {
-  onStart(mode: GameMode): void;
+  onStart(mode: GameMode, rolePreference?: RoleKind | 'random'): void;
   onRetry(): void;
   onNextLevel(): void;
   onToggleMute(): void;
   onCleanFloor(): void;
   onBackToTitle(): void;
 }
+
+const DEATH_POSTERS: Record<DeathKind, string> = {
+  blast: `<svg viewBox="0 0 180 110" class="death-svg"><rect width="180" height="110" rx="8" fill="#181216"/><path d="M90 12 L104 38 L136 22 L120 52 L152 62 L118 72 L126 98 L90 80 L54 98 L62 72 L28 62 L60 52 L44 22 L76 38 Z" fill="#ff7b14" opacity="0.9"/><path d="M90 26 L99 44 L118 36 L108 55 L128 62 L106 68 L112 84 L90 73 L68 84 L74 68 L52 62 L72 55 L62 36 L81 44 Z" fill="#ffe066"/><g transform="translate(56,66)"><rect x="0" y="12" width="18" height="14" rx="4" fill="#14161b"/><rect x="4" y="0" width="10" height="14" rx="2" fill="#1e222b"/><path d="M8 -2 Q4 -12 10 -18" stroke="#9ca3af" stroke-width="2.5" fill="none" stroke-linecap="round"/></g><g transform="translate(104,68)"><rect x="0" y="10" width="18" height="14" rx="4" fill="#14161b"/><rect x="4" y="-2" width="10" height="14" rx="2" fill="#1e222b"/><path d="M9 -4 Q14 -14 8 -20" stroke="#9ca3af" stroke-width="2.5" fill="none" stroke-linecap="round"/></g><g transform="translate(122,20) rotate(22)"><path d="M0 14 A14 12 0 0 1 28 14 Z" fill="#facc15"/><rect x="-3" y="13" width="34" height="4" rx="2" fill="#eab308"/></g></svg>`,
+  electrocution: `<svg viewBox="0 0 180 110" class="death-svg"><rect width="180" height="110" rx="8" fill="#09131e"/><path d="M22 24 L54 44 L42 52 L74 68" stroke="#6ef2ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M158 22 L126 42 L138 50 L106 68" stroke="#6ef2ff" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="90" cy="34" r="16" fill="#d8fbff"/><circle cx="84" cy="33" r="3.5" fill="#09131e"/><circle cx="96" cy="33" r="3.5" fill="#09131e"/><rect x="83" y="42" width="14" height="5" rx="1.5" fill="#09131e"/><line x1="90" y1="50" x2="90" y2="88" stroke="#d8fbff" stroke-width="4.5" stroke-linecap="round"/><path d="M74 58 H106 M76 67 H104 M78 76 H102" stroke="#d8fbff" stroke-width="3.5" stroke-linecap="round"/><path d="M72 54 L54 34 M108 54 L126 34" stroke="#d8fbff" stroke-width="4" stroke-linecap="round"/><path d="M90 88 L76 102 M90 88 L104 102" stroke="#d8fbff" stroke-width="4" stroke-linecap="round"/></svg>`,
+  asphyxiation: `<svg viewBox="0 0 180 110" class="death-svg"><rect width="180" height="110" rx="8" fill="#0f1b10"/><ellipse cx="90" cy="86" rx="64" ry="14" fill="#3a6b18" opacity="0.55"/><path d="M36 74 Q48 50 38 30 M142 74 Q130 50 144 26 M60 72 Q68 56 58 40" stroke="#84cc16" stroke-width="3.5" fill="none" stroke-linecap="round" opacity="0.7"/><circle cx="90" cy="54" r="26" fill="#a3e635"/><path d="M76 46 L86 56 M86 46 L76 56 M94 46 L104 56 M104 46 L94 56" stroke="#101a0e" stroke-width="4" stroke-linecap="round"/><ellipse cx="90" cy="67" rx="8" ry="5" fill="#101a0e"/><path d="M88 69 Q90 78 96 74" stroke="#f43f5e" stroke-width="3.5" fill="none" stroke-linecap="round"/></svg>`,
+  'airlock-crush': `<svg viewBox="0 0 180 110" class="death-svg"><rect width="180" height="110" rx="8" fill="#16181f"/><rect x="14" y="14" width="60" height="82" rx="4" fill="#3b4252" stroke="#64748b" stroke-width="3"/><rect x="106" y="14" width="60" height="82" rx="4" fill="#3b4252" stroke="#64748b" stroke-width="3"/><rect x="74" y="34" width="32" height="44" rx="8" fill="#e65a1a"/><rect x="76" y="48" width="28" height="6" fill="#e2e8f0"/><rect x="76" y="60" width="28" height="6" fill="#e2e8f0"/><circle cx="90" cy="24" r="11" fill="#facc15"/><path d="M62 54 L76 54 M118 54 L104 54" stroke="#f4b91a" stroke-width="4" stroke-linecap="round"/><text x="90" y="99" fill="#ff4761" font-family="Impact,sans-serif" font-size="14" text-anchor="middle" letter-spacing="1.5">CLANG!</text></svg>`,
+  propane: `<svg viewBox="0 0 180 110" class="death-svg"><rect width="180" height="110" rx="8" fill="#1c1112"/><path d="M18 82 Q52 74 78 58" stroke="#ff8c1a" stroke-width="10" fill="none" stroke-linecap="round"/><path d="M24 80 Q52 74 76 58" stroke="#fff099" stroke-width="4" fill="none" stroke-linecap="round"/><g transform="translate(108,46) rotate(-26)"><rect x="-24" y="-15" width="48" height="30" rx="12" fill="#e11d48" stroke="#fda4af" stroke-width="2"/><rect x="22" y="-7" width="8" height="14" rx="2" fill="#94a3b8"/><text x="0" y="4" fill="#ffffff" font-family="monospace" font-size="9" font-weight="900" text-anchor="middle">LPG</text></g><circle cx="136" cy="26" r="9" fill="#facc15"/><text x="148" y="88" fill="#fbbf24" font-family="Impact,sans-serif" font-size="14" text-anchor="middle">YEEHAW!</text></svg>`,
+};
+
+const ROLE_LABELS: Record<RoleKind, string> = {
+  'all-in-one': 'FULL OSHA KIT',
+  'torch-bearer': 'TORCH BEARER (LIGHT ONLY)',
+  'meter-tech': 'METER TECH (SNIFFER ONLY)',
+  'wrench-grunt': 'WRENCH GRUNT (DOORS & VALVES)',
+};
 
 const SVG_ICONS = {
   hazard: `<svg viewBox="0 0 24 24" class="ui-ico"><path d="M12 3L2 20h20L12 3z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path d="M12 9v5M12 17.2h.01" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>`,
@@ -36,6 +51,7 @@ export class HudController {
   private readonly root: HTMLElement;
   private readonly cb: HudCallbacks;
   private selectedMode: GameMode = 'solo';
+  private selectedRole: RoleKind | 'random' = 'random';
 
   private lastPhase = '';
   private lastMode: GameMode = 'solo';
@@ -43,12 +59,16 @@ export class HudController {
   private lastMatchKey = '';
   private lastStatusKey = '';
   private lastMuted: boolean | null = null;
+  private lastPolaroidId = -1;
 
   // Live HUD element refs
   private sectorTitleEl: HTMLElement | null = null;
   private sectorSubEl: HTMLElement | null = null;
+  private rolePillEl: HTMLElement | null = null;
+  private polaroidEl: HTMLElement | null = null;
   private timerEl: HTMLElement | null = null;
   private gaugeCasingEl: HTMLElement | null = null;
+  private matchbookCardEl: HTMLElement | null = null;
   private needleEl: SVGGElement | null = null;
   private lelDigitalEl: HTMLElement | null = null;
   private dialStatusEl: HTMLElement | null = null;
@@ -74,14 +94,19 @@ export class HudController {
   private mountBaseHud(): void {
     this.root.innerHTML = `
       <div class="hud-top">
-        <div class="hud-cluster sector-badge">
-          <div class="sector-head">
-            <span class="sector-ico">${SVG_ICONS.hazard}</span>
-            <div>
-              <div class="sector-title" data-el="sector-title">SECTOR 01</div>
-              <div class="sector-sub" data-el="sector-sub">Loading facility...</div>
+        <div class="hud-left-stack">
+          <div class="hud-cluster sector-badge">
+            <div class="sector-head">
+              <span class="sector-ico">${SVG_ICONS.hazard}</span>
+              <div>
+                <div class="sector-title" data-el="sector-title">SECTOR 01</div>
+                <div class="sector-sub" data-el="sector-sub">Loading facility...</div>
+              </div>
             </div>
+            <div class="role-badge" data-el="role-pill" style="display:none;"></div>
           </div>
+          <!-- Non-interrupting Corner OSHA Incident Polaroid Stamp -->
+          <div class="incident-polaroid" data-el="polaroid" style="display:none;"></div>
         </div>
 
         <div class="hud-cluster hud-metrics">
@@ -104,10 +129,11 @@ export class HudController {
       <div class="hud-bottom">
         <!-- Illustrated Vintage Cardboard Matchbook + Compact Action Chips -->
         <div class="matchbook-deck">
-          <div class="matchbook-card">
+          <div class="matchbook-card" data-el="matchbook-card">
             <div class="matchbook-flap">ACME SAFETY</div>
             <div class="matchbook-tray" data-el="match-tray"></div>
             <div class="matchbook-striker"><span>STRIKE AWAY FROM VAPOR</span></div>
+            <div class="gear-locked-cover"><span>NO MATCHES<br/>FOLLOW TORCH</span></div>
           </div>
 
           <div class="action-chips">
@@ -192,6 +218,7 @@ export class HudController {
               <span class="dial-digital" data-el="lel-digital">000% LEL</span>
             </div>
           </div>
+          <div class="gear-locked-cover"><span>NO METER<br/>LISTEN TO TECH</span></div>
         </div>
       </div>
 
@@ -211,8 +238,11 @@ export class HudController {
 
     this.sectorTitleEl = this.root.querySelector('[data-el="sector-title"]');
     this.sectorSubEl = this.root.querySelector('[data-el="sector-sub"]');
+    this.rolePillEl = this.root.querySelector('[data-el="role-pill"]');
+    this.polaroidEl = this.root.querySelector('[data-el="polaroid"]');
     this.timerEl = this.root.querySelector('[data-el="timer"]');
     this.gaugeCasingEl = this.root.querySelector('[data-el="gauge-casing"]');
+    this.matchbookCardEl = this.root.querySelector('[data-el="matchbook-card"]');
     this.needleEl = this.root.querySelector('[data-el="gauge-needle"]');
     this.lelDigitalEl = this.root.querySelector('[data-el="lel-digital"]');
     this.dialStatusEl = this.root.querySelector('[data-el="dial-status"]');
@@ -241,6 +271,41 @@ export class HudController {
   update(s: HudSnapshot): void {
     if (this.sectorTitleEl) this.sectorTitleEl.textContent = s.levelName;
     if (this.sectorSubEl) this.sectorSubEl.textContent = s.levelSubtitle;
+
+    if (this.rolePillEl) {
+      if (s.mode === 'party' && s.phase === 'playing') {
+        this.rolePillEl.style.display = 'inline-block';
+        this.rolePillEl.textContent = `ROLE: ${ROLE_LABELS[s.playerRole]}`;
+      } else {
+        this.rolePillEl.style.display = 'none';
+      }
+    }
+
+    if (this.polaroidEl) {
+      const p = s.incidentPolaroid;
+      if (p && s.phase === 'playing') {
+        this.polaroidEl.style.display = 'block';
+        if (p.id !== this.lastPolaroidId) {
+          this.lastPolaroidId = p.id;
+          this.polaroidEl.innerHTML = `
+            <div class="polaroid-frame">
+              <div class="polaroid-tag">OSHA INCIDENT CAM</div>
+              ${DEATH_POSTERS[p.kind]}
+              <div class="polaroid-caption"><strong>${p.victim}</strong> · ${p.caption}</div>
+            </div>
+          `;
+        }
+      } else {
+        this.polaroidEl.style.display = 'none';
+      }
+    }
+
+    if (this.matchbookCardEl) {
+      this.matchbookCardEl.classList.toggle('gear-locked', !s.hasMatches);
+    }
+    if (this.gaugeCasingEl) {
+      this.gaugeCasingEl.classList.toggle('gear-locked', !s.hasMeter);
+    }
 
     if (this.timerEl) {
       this.timerEl.textContent = s.timerSec.toFixed(1);
@@ -390,12 +455,21 @@ export class HudController {
             <div class="mode-grid">
               <button class="mode-btn ${this.selectedMode === 'solo' ? 'selected' : ''}" data-mode="solo">
                 <strong>SOLO GAUNTLET</strong>
-                <span>Tense 3-sector escape puzzle. Watch your analog LEL meter, vent fumes, zero-latency retries.</span>
+                <span>Full OSHA kit (Matches + Analog Meter). Vent fumes, probe doors, zero-latency retries.</span>
               </button>
               <button class="mode-btn ${this.selectedMode === 'party' ? 'selected' : ''}" data-mode="party">
-                <strong>PARTY CHAOS</strong>
-                <span>3 clumsy OSHA coworkers huddle near your light. Blow up? Haunt them as a Soot Ghost!</span>
+                <strong>PARTY CHAOS (ASYMMETRIC)</strong>
+                <span>Tools split across crew! Torch Bearer, Meter Tech, or Wrench Grunt — loot dead coworkers' gear!</span>
               </button>
+            </div>
+            <div class="role-picker ${this.selectedMode === 'party' ? 'open' : ''}" data-el="role-picker">
+              <div class="role-picker-lbl">PARTY ROLE ASSIGNMENT:</div>
+              <div class="role-chip-row">
+                <button class="role-chip ${this.selectedRole === 'random' ? 'selected' : ''}" data-role="random">RANDOM</button>
+                <button class="role-chip ${this.selectedRole === 'torch-bearer' ? 'selected' : ''}" data-role="torch-bearer">TORCH</button>
+                <button class="role-chip ${this.selectedRole === 'meter-tech' ? 'selected' : ''}" data-role="meter-tech">METER</button>
+                <button class="role-chip ${this.selectedRole === 'wrench-grunt' ? 'selected' : ''}" data-role="wrench-grunt">WRENCH</button>
+              </div>
             </div>
             <div class="btn-row">
               <button class="cta-btn" data-action="start">STRIKE MATCH &amp; ENTER</button>
@@ -404,17 +478,27 @@ export class HudController {
         </div>
       `;
 
+      const rolePicker = this.overlayEl.querySelector('[data-el="role-picker"]');
       this.overlayEl.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const mode = btn.dataset.mode as GameMode;
           this.selectedMode = mode;
           this.overlayEl?.querySelectorAll('[data-mode]').forEach((b) => b.classList.remove('selected'));
           btn.classList.add('selected');
+          rolePicker?.classList.toggle('open', mode === 'party');
+        });
+      });
+
+      this.overlayEl.querySelectorAll<HTMLButtonElement>('[data-role]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.selectedRole = btn.dataset.role as RoleKind | 'random';
+          this.overlayEl?.querySelectorAll('[data-role]').forEach((b) => b.classList.remove('selected'));
+          btn.classList.add('selected');
         });
       });
 
       this.overlayEl.querySelector('[data-action="start"]')?.addEventListener('click', () => {
-        this.cb.onStart(this.selectedMode);
+        this.cb.onStart(this.selectedMode, this.selectedRole);
       });
       return;
     }
@@ -424,7 +508,10 @@ export class HudController {
         <div class="overlay-backdrop">
           <div class="modal-card danger">
             <div class="hazard-ribbon"></div>
-            <h2 class="game-logo" style="color:var(--danger);font-size:32px;">${s.deathHeadline}</h2>
+            <div class="death-poster-wrap">
+              ${DEATH_POSTERS[s.deathKind]}
+            </div>
+            <h2 class="game-logo" style="color:var(--danger);font-size:30px;">${s.deathHeadline}</h2>
             <p class="modal-subtitle">${s.deathDetail}</p>
             <div class="award-box">
               <div class="award-label">OSHA INCIDENT AWARD</div>

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MeshPhysicalNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
-import { color, cos, float, mix, parallaxUV, reflector, sin, texture, time, uv, vec2, vec3 } from 'three/tsl';
+import { color, cos, float, mix, parallaxUV, reflector, sin, smoothstep, texture, time, uv, vec2, vec3 } from 'three/tsl';
 
 export interface MaterialLibrary {
   floor: MeshStandardNodeMaterial;
@@ -362,34 +362,43 @@ export function createMaterialLibrary(): MaterialLibrary {
   puddleGas.colorNode = mix(oilBase, puddleReflection.rgb, float(0.68));
   puddleGas.emissiveNode = puddleReflection.rgb.mul(0.16);
 
-  // 2-step TSL Parallax Occlusion Mapping (POM) for real 3D concrete tile grout & chip depth!
+  // 2-step TSL Parallax Occlusion Mapping (POM) + Concept-A glistening damp concrete patches!
   const floorMat = new MeshStandardNodeMaterial({
     map: floorPhotoTex,
     bumpMap: floorPhotoTex,
-    bumpScale: 0.085,
+    bumpScale: 0.095,
     roughnessMap: floorRoughTex,
-    roughness: 0.84,
-    metalness: 0.14,
+    roughness: 0.86,
+    metalness: 0.16,
   });
-  const fBaseUv = uv().mul(vec2(6.0, 4.0));
+  const fUvRaw = uv();
+  const fBaseUv = fUvRaw.mul(vec2(6.0, 4.0));
   const fH1 = texture(floorPhotoTex, fBaseUv).r;
-  const fPom1 = parallaxUV(fBaseUv, fH1.sub(0.5).mul(0.028));
+  const fPom1 = parallaxUV(fBaseUv, fH1.sub(0.5).mul(0.032));
   const fH2 = texture(floorPhotoTex, fPom1).r;
-  const fPom2 = parallaxUV(fBaseUv, fH2.sub(0.5).mul(0.028));
-  floorMat.colorNode = texture(floorPhotoTex, fPom2);
+  const fPom2 = parallaxUV(fBaseUv, fH2.sub(0.5).mul(0.032));
+  const wetWave = sin(fUvRaw.x.mul(17.0).add(cos(fUvRaw.y.mul(13.0)))).mul(cos(fUvRaw.y.mul(15.0).sub(fUvRaw.x.mul(9.0))));
+  const wetPatch = smoothstep(float(0.18), float(0.68), wetWave);
+  const fColSample = texture(floorPhotoTex, fPom2);
+  floorMat.colorNode = mix(fColSample, fColSample.mul(0.72), wetPatch);
+  floorMat.roughnessNode = mix(float(0.84), float(0.16), wetPatch);
 
-  // 2-step TSL Parallax Occlusion Mapping on damp concrete bunker walls (tie-rod holes + seams pop in 3D!)
+  // 2-step TSL Parallax Occlusion Mapping + Concept-A damp lower water-stain dado on concrete bunker walls!
   const wallMat = new MeshStandardNodeMaterial({
     map: wallPhotoTex,
     bumpMap: wallPhotoTex,
-    bumpScale: 0.075,
-    roughness: 0.8,
-    metalness: 0.08,
+    bumpScale: 0.085,
+    roughness: 0.82,
+    metalness: 0.09,
   });
-  const wBaseUv = uv().mul(vec2(3.0, 1.0));
+  const wRawUv = uv();
+  const wBaseUv = wRawUv.mul(vec2(3.0, 1.0));
   const wH1 = texture(wallPhotoTex, wBaseUv).r;
-  const wPom = parallaxUV(wBaseUv, wH1.sub(0.5).mul(0.02));
-  wallMat.colorNode = texture(wallPhotoTex, wPom);
+  const wPom = parallaxUV(wBaseUv, wH1.sub(0.5).mul(0.024));
+  const wColSample = texture(wallPhotoTex, wPom);
+  const dampDado = float(1.0).sub(smoothstep(float(0.08), float(0.46), wRawUv.y));
+  wallMat.colorNode = mix(wColSample, wColSample.mul(vec3(0.54, 0.58, 0.54)), dampDado);
+  wallMat.roughnessNode = mix(float(0.86), float(0.38), dampDado);
 
   const materials = {
     floor: floorMat,

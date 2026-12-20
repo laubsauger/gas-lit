@@ -223,9 +223,9 @@ export class FlameEntity {
     this.coronaSprite.renderOrder = 18;
     this.stickPivot.add(this.coronaSprite);
 
-    // Tight, moody Concept-A firelight pool (~6.2m) with soft 512x512 cubemap shadows
-    this.light = new THREE.PointLight(0xff9234, 15.5, 6.2, 2.0);
-    this.light.position.set(0, 0.48, 0.42);
+    // Tight, moody Concept-A firelight pool (~7.2m) positioned to richly under-light the worker's face & damp tiles!
+    this.light = new THREE.PointLight(0xff9636, 17.5, 7.2, 1.9);
+    this.light.position.set(0, 0.42, 0.36);
     this.light.castShadow = castShadow;
     if (castShadow) {
       this.light.shadow.mapSize.set(512, 512);
@@ -233,7 +233,7 @@ export class FlameEntity {
       this.light.shadow.bias = -0.0008;
       this.light.shadow.normalBias = 0.018;
       this.light.shadow.camera.near = 0.12;
-      this.light.shadow.camera.far = 6.5;
+      this.light.shadow.camera.far = 7.4;
     }
     this.stickPivot.add(this.light);
 
@@ -574,10 +574,10 @@ export class FlameEntity {
       0.55 + gasExcite * 0.45,
     );
 
-    const baseIntensity = this.shielded ? 4.8 : 15.5;
+    const baseIntensity = this.shielded ? 5.2 : 17.5;
     this.light.intensity =
       baseIntensity * lifeScale * (0.92 + flicker * 0.1) * (1 - this.windStress * 0.25) * (1 + this.ignitionCharge * 0.65);
-    this.light.distance = this.shielded ? 4.2 : 6.4;
+    this.light.distance = this.shielded ? 4.4 : 7.2;
     this.light.color.setRGB(
       1.0 - gasExcite * 0.55,
       0.62 + gasExcite * 0.26,
