@@ -138,10 +138,24 @@ export interface RoomZoneDef {
   };
 }
 
+export interface FloorStencilDef {
+  x: number;
+  z: number;
+  text: string;
+  subtext?: string;
+  rotY?: number;
+  color?: string;
+  width?: number;
+}
+
+export type TutorialSpotlight = 'none' | 'matchbook' | 'meter' | 'probe' | 'flame';
+
 export interface FloorplanDef {
   id: string;
   name: string;
   subtitle: string;
+  isTutorial?: boolean;
+  startLit?: boolean;
   width: number;
   depth: number;
   timeLimitSec: number;
@@ -161,6 +175,7 @@ export interface FloorplanDef {
   propaneTanks: PropaneDef[];
   breakers: BreakerDef[];
   props: PropDef[];
+  stencils?: FloorStencilDef[];
 }
 
 export interface FluidProbeResult {
@@ -222,6 +237,19 @@ export interface HudSnapshot {
   awardLine: string;
   victoryTimeSec: number;
   paused: boolean;
+  // Onboarding & Tutorial state
+  isTutorialLevel: boolean;
+  filmstripOpen: boolean;
+  filmstripSlide: number;
+  filmstripTotal: number;
+  roleFlashSec: number;
+  tutorialActive: boolean;
+  tutorialStepIndex: number;
+  tutorialStepCount: number;
+  tutorialPrompt: string;
+  tutorialSub: string;
+  tutorialSpotlight: TutorialSpotlight;
+  deathTip: string;
 }
 
 export interface RendererDiagnostics {

@@ -18,8 +18,9 @@ import { SoundEngine } from '../audio/sound-engine';
 import { PartyCoworker } from '../entities/bot-companion';
 import { WorkerCharacter } from '../entities/character';
 import { DroppedGearSystem, type GearItemKind } from '../entities/dropped-gear';
-import { FLOORPLANS } from '../level/floorplans';
+import { FIRST_PLAYABLE_SECTOR_INDEX, FLOORPLANS } from '../level/floorplans';
 import { hasLineOfSight } from '../level/collision';
+import { FILMSTRIP_SLIDE_COUNT, OnboardingController } from '../tutorial/onboarding';
 import { AirflowLinesSystem } from '../render/airflow-lines';
 import { CameraRig } from '../render/camera-rig';
 import { GasVisualizer } from '../render/gas-visualizer';
@@ -95,12 +96,13 @@ export class TinderGame {
 
   private readonly player: WorkerCharacter;
   private readonly bots: PartyCoworker[] = [];
+  private readonly onboarding = new OnboardingController();
 
   private rng: SeededRng = createSeededRng(1337);
   private mode: GameMode = 'solo';
   private phase: GamePhase = 'title';
-  private levelIndex = 0;
-  private currentPlan: FloorplanDef = FLOORPLANS[0];
+  private levelIndex = FIRST_PLAYABLE_SECTOR_INDEX;
+  private currentPlan: FloorplanDef = FLOORPLANS[FIRST_PLAYABLE_SECTOR_INDEX];
 
   private timerSec = 75;
   private matchesLeft = 3;
@@ -108,7 +110,9 @@ export class TinderGame {
   private statusBanner = '';
   private statusBannerTimer = 0;
   private impactFlashVal = 0;
-  private killcamTimer = 0;
+  private killcamElapsed = 0;
+  private killcamDuration = 2.85;
+  private killcamSlowMoBase = 0.24;
   private blastSlowMoTimer = 0;
   private smokeAlarmTimer = 0;
   private timeExpiredTriggered = false;
@@ -192,9 +196,40 @@ export class TinderGame {
       },
       onCleanFloor: () => this.gore.clearPersistentCrimeScene(),
       onBackToTitle: () => {
+        this.onboarding.skipFilmstrip();
+        this.onboarding.dismissRoleFlash();
         this.phase = 'title';
         this.loop.setSlowMo(1);
         this.cameraRig.exitKillcam();
+      },
+      onFilmstripNext: () => {
+        this.sound.unlock();
+        this.sound.playSwitchSnap(true);
+        this.onboarding.advanceFilmstrip();
+      },
+      onFilmstripSkip: () => {
+        this.sound.unlock();
+        this.sound.playSwitchSnap(false);
+        this.onboarding.skipFilmstrip();
+      },
+      onSkipTutorial: () => {
+        this.sound.unlock();
+        this.onboarding.stopOrientation(true);
+        this.loadLevel(FIRST_PLAYABLE_SECTOR_INDEX, true);
+        this.phase = 'playing';
+        if (this.hasMatches) this.sound.playMatchStrike(this.rng);
+        this.showBanner('SECTOR 01: LEAKY GARAGE — WATCH THE GAS!', 2.4);
+      },
+      onReplayOrientation: () => {
+        this.sound.unlock();
+        this.onboarding.resetForReplay();
+        this.mode = 'solo';
+        this.rolePreference = 'random';
+        this.deathsTotal = 0;
+        this.onboarding.openFilmstrip(() => this.beginGameplayAfterBriefing());
+      },
+      onDismissRoleFlash: () => {
+        this.onboarding.dismissRoleFlash();
       },
     });
 
@@ -222,7 +257,7 @@ export class TinderGame {
       bot.character.attachBlenderModel(this.models);
     }
 
-    this.loadLevel(0, true);
+    this.loadLevel(FIRST_PLAYABLE_SECTOR_INDEX, true);
 
     // PRE-WARM all WebGPU render pipelines (fireballs, shockwaves, gore, hardhats, severed hand)
     // BEFORE frame 1 so explosions have ZERO 300ms shader-compilation stutter!
@@ -251,11 +286,30 @@ export class TinderGame {
     this.mode = mode;
     this.rolePreference = rolePref;
     this.deathsTotal = 0;
-    this.loadLevel(0, true);
+
+    if (this.onboarding.shouldPlayFilmstrip()) {
+      this.onboarding.openFilmstrip(() => this.beginGameplayAfterBriefing());
+      return;
+    }
+    this.beginGameplayAfterBriefing();
+  }
+
+  private beginGameplayAfterBriefing(): void {
+    const startIdx = this.onboarding.shouldStartInOrientation(this.mode) ? 0 : FIRST_PLAYABLE_SECTOR_INDEX;
+    this.loadLevel(startIdx, true);
     this.phase = 'playing';
+
+    if (this.currentPlan.isTutorial) {
+      this.showBanner('WELCOME TO DAY-ONE PROBATION — PRESS [E] TO STRIKE A MATCH', 3.2);
+      return;
+    }
+
     if (this.hasMatches) this.sound.playMatchStrike(this.rng);
+    if (this.mode === 'party') {
+      this.onboarding.triggerRoleFlash(3.4);
+    }
     const roleBanner =
-      mode !== 'party'
+      this.mode !== 'party'
         ? 'STRUCK MATCH #1 — WATCH THE GAS!'
         : this.playerRole === 'torch-bearer'
           ? 'YOU ARE TORCH BEARER — NO METER! KEEP CREW ALIVE!'
@@ -267,10 +321,16 @@ export class TinderGame {
 
   private advanceLevel(): void {
     this.sound.unlock();
-    const nextIdx = (this.levelIndex + 1) % FLOORPLANS.length;
+    const nextIdx =
+      this.levelIndex + 1 < FLOORPLANS.length ? this.levelIndex + 1 : FIRST_PLAYABLE_SECTOR_INDEX;
     this.loadLevel(nextIdx, true);
     this.phase = 'playing';
-    this.sound.playMatchStrike(this.rng);
+    if (this.hasMatches && (this.currentPlan.startLit ?? true)) {
+      this.sound.playMatchStrike(this.rng);
+    }
+    if (this.mode === 'party') {
+      this.onboarding.triggerRoleFlash(2.8);
+    }
     this.showBanner(this.currentPlan.name, 2.4);
   }
 
@@ -278,7 +338,9 @@ export class TinderGame {
     this.sound.unlock();
     this.loadLevel(this.levelIndex, clearCrimeScene);
     this.phase = 'playing';
-    this.sound.playMatchStrike(this.rng);
+    if (this.hasMatches && (this.currentPlan.startLit ?? true)) {
+      this.sound.playMatchStrike(this.rng);
+    }
   }
 
   private loadLevel(index: number, clearCrimeScene: boolean): void {
@@ -306,7 +368,9 @@ export class TinderGame {
     this.timerSec = this.currentPlan.timeLimitSec;
     this.matchesMax = this.currentPlan.matchesStart;
     this.wasProbing = false;
-    this.killcamTimer = 0;
+    this.killcamElapsed = 0;
+    this.killcamDuration = 2.85;
+    this.killcamSlowMoBase = 0.24;
     this.blastSlowMoTimer = 0;
     this.smokeAlarmTimer = 0;
     this.timeExpiredTriggered = false;
@@ -316,6 +380,12 @@ export class TinderGame {
     this.incidentPolaroid = null;
     this.polaroidTimer = 0;
     this.nearestInteractPos = null;
+    this.onboarding.clearDeathTip();
+    if (this.currentPlan.isTutorial) {
+      this.onboarding.beginOrientation();
+    } else {
+      this.onboarding.stopOrientation(false);
+    }
 
     // Assign Asymmetric Crew Roles in Party Chaos (full kit in Solo Gauntlet!)
     if (this.mode === 'party') {
@@ -338,8 +408,9 @@ export class TinderGame {
       this.botGear = ['meter', 'wrench'];
     }
 
-    this.matchesLeft = this.hasMatches ? this.matchesMax - 1 : 0;
-    this.player.spawnAt(this.currentPlan.spawn.x, this.currentPlan.spawn.z, this.hasMatches, 22);
+    const startLit = this.hasMatches && (this.currentPlan.startLit ?? true);
+    this.matchesLeft = this.hasMatches ? (startLit ? this.matchesMax - 1 : this.matchesMax) : 0;
+    this.player.spawnAt(this.currentPlan.spawn.x, this.currentPlan.spawn.z, startLit, 22);
 
     // Spawn 2 OSHA coworkers (in Party Chaos, whichever coworker holds 'matches' carries the live flame!)
     for (let i = 0; i < this.bots.length; i++) {
@@ -379,6 +450,23 @@ export class TinderGame {
     this.polaroidTimer = 3.8;
   }
 
+  private enterKillcam(
+    targetX: number,
+    targetZ: number,
+    durationSec = 2.85,
+    slowMoBase = 0.24,
+  ): void {
+    this.phase = 'killcam';
+    this.killcamElapsed = 0;
+    this.killcamDuration = durationSec;
+    this.killcamSlowMoBase = slowMoBase;
+    this.blastSlowMoTimer = 0;
+    // Schedule the lone comedic smoke alarm beep to fire right inside the 1.0x quiet aftermath beat!
+    this.smokeAlarmTimer = 1.65;
+    this.loop.setSlowMo(slowMoBase);
+    this.cameraRig.enterKillcam(targetX, targetZ);
+  }
+
   private triggerPlayerSignatureDeath(
     kind: 'electrocution' | 'asphyxiation' | 'airlock-crush',
     headline: string,
@@ -393,12 +481,8 @@ export class TinderGame {
     this.deathDetail = detail;
     this.awardTitle = awardTitle;
     this.awardLine = awardLine;
-    this.phase = 'killcam';
-    this.killcamTimer = 2.1;
-    this.blastSlowMoTimer = 0;
-    this.smokeAlarmTimer = 1.9;
-    this.loop.setSlowMo(0.42);
-    this.cameraRig.enterKillcam(this.player.x, this.player.z);
+    this.onboarding.recordDeathForTip(kind, detail);
+    this.enterKillcam(this.player.x, this.player.z, 2.45, 0.42);
   }
 
   private stepSim(dt: number, elapsed: number): void {
@@ -406,6 +490,16 @@ export class TinderGame {
 
     if (snap.mutePressed) {
       this.sound.toggleMute();
+    }
+
+    if (this.onboarding.filmstripOpen) {
+      if (snap.scanPressed) {
+        this.sound.playSwitchSnap(true);
+        this.onboarding.advanceFilmstrip();
+      }
+      this.worldIcons.group.visible = false;
+      this.sound.updateContinuous(dt, 0, false, this.rng);
+      return;
     }
 
     if ((snap.retryPressed || (this.phase === 'dead' && snap.scanPressed)) && (this.phase === 'playing' || this.phase === 'dead' || this.phase === 'killcam')) {
@@ -445,8 +539,18 @@ export class TinderGame {
     const pressureRamp = (1.0 + timeFrac * 0.55) * modeScale;
 
     if (this.phase === 'playing') {
-      this.timerSec = Math.max(0, this.timerSec - dt);
-      if (this.timerSec <= 0 && !this.timeExpiredTriggered) {
+      // Dismiss Party Role Card flash early once the player starts moving or clicking
+      if (
+        this.onboarding.roleFlashSec > 0 &&
+        (Math.hypot(snap.moveX, snap.moveZ) > 0.1 || snap.leftPressed || snap.scanPressed)
+      ) {
+        this.onboarding.dismissRoleFlash();
+      }
+
+      if (!this.currentPlan.isTutorial) {
+        this.timerSec = Math.max(0, this.timerSec - dt);
+      }
+      if (!this.currentPlan.isTutorial && this.timerSec <= 0 && !this.timeExpiredTriggered) {
         // ONE-SHOT facility timeout flashover — NEVER fires 60x/sec!
         this.timeExpiredTriggered = true;
         this.fluid.injectBlast(
@@ -463,10 +567,8 @@ export class TinderGame {
           this.deathDetail = 'The shift clock expired and the entire building went up in smoke.';
           this.awardTitle = 'OVERTIME VAPORIZATION';
           this.awardLine = 'HR reminds you to clock out before the building detonates.';
-          this.phase = 'killcam';
-          this.killcamTimer = 2.2;
-          this.loop.setSlowMo(0.24);
-          this.cameraRig.enterKillcam(this.player.x, this.player.z);
+          this.onboarding.recordDeathForTip('blast', this.deathDetail);
+          this.enterKillcam(this.player.x, this.player.z, 2.85, 0.24);
         }
       }
 
@@ -489,7 +591,11 @@ export class TinderGame {
           this.matchesLeft--;
           this.player.flame.strike(22);
           this.sound.playMatchStrike(this.rng);
-          this.showBanner(`MATCH STRUCK (${this.matchesLeft} LEFT)`, 1.3);
+          if (this.onboarding.onMatchLit()) {
+            this.showBanner('MATCH LIT! NOW HOLD [SPACE] & AIM AT THE LEAK TO PROBE', 2.4);
+          } else {
+            this.showBanner(`MATCH STRUCK (${this.matchesLeft} LEFT)`, 1.3);
+          }
         } else {
           this.showBanner('OUT OF MATCHES! FOLLOW THE GREEN EXIT GLOW!', 1.6);
         }
@@ -536,7 +642,13 @@ export class TinderGame {
           this.showBanner(interacted.label, 1.6);
           if (interacted.events.doorSlammed) this.sound.playDoorSlam(this.rng);
           if (interacted.events.doorBackblast) this.cameraRig.addTrauma(0.24);
-          if (interacted.events.fanToggled) this.sound.playSwitchSnap(true);
+          if (interacted.events.fanToggled) {
+            this.sound.playSwitchSnap(true);
+            const anyFanOn = this.hazards.fans.some((f) => f.on);
+            if (this.onboarding.onFanToggled(anyFanOn)) {
+              this.showBanner('VENTING FUMES! SNUFF [E], OPEN THE VAULT DOOR & ESCAPE!', 2.6);
+            }
+          }
           if (interacted.events.valveShut) this.sound.playSwitchSnap(false);
         } else {
           // Try shoving a clueless coworker (Wrench Grunt gets massive knockback!)
@@ -611,6 +723,10 @@ export class TinderGame {
         }
         this.lastLelPercent = meterLel * 100;
         this.smoothLelPercent += (this.lastLelPercent - this.smoothLelPercent) * Math.min(1, dt * 14);
+        if (this.onboarding.onProbeSample(this.player.probing, this.smoothLelPercent)) {
+          this.sound.playSwitchSnap(true);
+          this.showBanner('FUME POCKET DETECTED! CLICK THE FAN SWITCH TO VENT IT!', 2.5);
+        }
         this.lastWindStress = flameResult.windStress;
         const nearest = this.hazards.getNearestInteractable(this.player.x, this.player.z, this.currentPlan.walls);
         this.lastInteractionHint = nearest?.hint ?? '';
@@ -690,7 +806,8 @@ export class TinderGame {
 
         if (flameResult.blewOut) {
           this.sound.playFlameBlowout();
-          this.showBanner('GUST BLEW OUT YOUR MATCH! PRESS [E]', 2.0);
+          const gustTip = this.onboarding.consumeGustSnuffTip();
+          this.showBanner(gustTip ?? 'GUST BLEW OUT YOUR MATCH! PRESS [E]', gustTip ? 3.2 : 2.0);
         } else if (flameResult.burnedOut) {
           this.sound.playFlameBlowout();
           this.showBanner('MATCH BURNED OUT! PRESS [E]', 2.0);
@@ -823,15 +940,6 @@ export class TinderGame {
 
     // Continuous fluid-driven audio (gas hiss + Geiger LEL clicks)
     this.sound.updateContinuous(dt, this.smoothLelPercent / 100, this.phase === 'playing', this.rng);
-
-    // Lone comedic smoke alarm beep echoing in the rubble after death
-    if (this.phase === 'dead') {
-      this.smokeAlarmTimer -= dt;
-      if (this.smokeAlarmTimer <= 0) {
-        this.sound.playSmokeAlarmBeep();
-        this.smokeAlarmTimer = 2.6;
-      }
-    }
   }
 
   private handleBlastEvent(blast: BlastEvent): void {
@@ -929,10 +1037,15 @@ export class TinderGame {
 
         const award = this.rng.pick(DEATH_AWARDS);
         this.deathKind = blastDeathKind;
-        this.deathHeadline = this.rng.pick(DEATH_HEADLINES);
+        this.deathHeadline = this.currentPlan.isTutorial
+          ? 'FAILED ORIENTATION!'
+          : this.rng.pick(DEATH_HEADLINES);
         this.deathDetail = `${blast.cause}. Culprit: ${blast.culprit}.`;
-        this.awardTitle = award.title;
-        this.awardLine = award.line;
+        this.awardTitle = this.currentPlan.isTutorial ? 'PROBATIONARY FIREBALL' : award.title;
+        this.awardLine = this.currentPlan.isTutorial
+          ? 'HR notes you exploded before completing your 25-second safety training.'
+          : award.line;
+        this.onboarding.recordDeathForTip(blastDeathKind, this.deathDetail);
 
         // If Party Chaos has living coworkers, enter Soot Ghost mode after brief killcam!
         const livingBots = this.mode === 'party' && this.bots.some((b) => b.character.alive && !b.character.escaped);
@@ -941,12 +1054,7 @@ export class TinderGame {
           this.showBanner('YOU BLEW UP! HAUNT SURVIVORS AS A SOOT GHOST!', 2.6);
         } else {
           this.player.killHide();
-          this.phase = 'killcam';
-          this.killcamTimer = 2.6;
-          this.blastSlowMoTimer = 0;
-          this.smokeAlarmTimer = 2.2;
-          this.loop.setSlowMo(0.22);
-          this.cameraRig.enterKillcam(blast.x, blast.z);
+          this.enterKillcam(blast.x, blast.z, 2.85, 0.24);
         }
       } else if (d < lethalRadius + 2.6 && exposed) {
         // Survived at outer blast edge — knockback + blow out match!
@@ -972,13 +1080,21 @@ export class TinderGame {
   private triggerVictory(): void {
     this.phase = 'victory';
     this.victoryTimeSec = this.currentPlan.timeLimitSec - this.timerSec;
-    const award = this.rng.pick(VICTORY_AWARDS);
-    this.awardTitle = award.title;
-    this.awardLine = award.line;
+    if (this.currentPlan.isTutorial) {
+      this.onboarding.stopOrientation(true);
+      this.awardTitle = 'OSHA PROBATION GRADUATE';
+      this.awardLine = 'Legally cleared to carry open flames around industrial gasoline leaks.';
+    } else {
+      const award = this.rng.pick(VICTORY_AWARDS);
+      this.awardTitle = award.title;
+      this.awardLine = award.line;
+    }
     this.sound.playVictoryFanfare();
   }
 
   private renderFrame(realDt: number, _elapsed: number): void {
+    this.onboarding.tickRealTime(realDt);
+
     // Smooth cinematic slow-mo ramp-out after surviving a blast (e.g., coworker detonating!)
     if (this.phase === 'playing' && this.blastSlowMoTimer > 0) {
       this.blastSlowMoTimer = Math.max(0, this.blastSlowMoTimer - realDt);
@@ -990,12 +1106,36 @@ export class TinderGame {
       }
     }
 
-    // Killcam timer decays in real time so 2.6s slow-mo fireball & flying boots replay plays out fully!
+    // 3-Beat Comedic Killcam Arc:
+    //  Beat 1 (0.00s..0.92s): Slow-mo blast eruption & flying hardhat/boots
+    //  Beat 2 (0.92s..1.32s): Smooth timeScale ramp back to 1.0x real-time
+    //  Beat 3 (1.32s..2.85s): Real-time quiet aftermath (boots settle, smoke clears, lone smoke alarm BEEP!)
+    //  Beat 4 (2.85s): Smooth fade-in to OSHA Death Poster modal
     if (this.phase === 'killcam') {
-      this.killcamTimer -= realDt;
-      if (this.killcamTimer <= 0) {
+      this.killcamElapsed += realDt;
+      const holdEnd = 0.92;
+      const rampEnd = 1.32;
+      if (this.killcamElapsed <= holdEnd) {
+        this.loop.setSlowMo(this.killcamSlowMoBase);
+      } else if (this.killcamElapsed < rampEnd) {
+        const t = (this.killcamElapsed - holdEnd) / (rampEnd - holdEnd);
+        this.loop.setSlowMo(this.killcamSlowMoBase + (1 - this.killcamSlowMoBase) * t);
+      } else {
+        this.loop.setSlowMo(1.0);
+      }
+
+      if (this.killcamElapsed >= this.killcamDuration) {
         this.phase = 'dead';
-        this.loop.setSlowMo(1);
+        this.loop.setSlowMo(1.0);
+      }
+    }
+
+    // Lone comedic smoke alarm beep echoing in real time during the quiet aftermath & death screen
+    if (this.phase === 'killcam' || this.phase === 'dead') {
+      this.smokeAlarmTimer -= realDt;
+      if (this.smokeAlarmTimer <= 0) {
+        this.sound.playSmokeAlarmBeep();
+        this.smokeAlarmTimer = 2.6;
       }
     }
 
@@ -1027,6 +1167,7 @@ export class TinderGame {
   private buildHudSnapshot(): HudSnapshot {
     const aliveBots = this.bots.filter((b) => b.character.alive && !b.character.escaped).length;
     const survivorsAlive = (this.player.alive ? 1 : 0) + (this.mode === 'party' ? aliveBots : 0);
+    const activeBeat = this.onboarding.getActiveBeat();
     return {
       phase: this.phase,
       mode: this.mode,
@@ -1065,6 +1206,18 @@ export class TinderGame {
       awardLine: this.awardLine,
       victoryTimeSec: this.victoryTimeSec,
       paused: this.loop.isPaused(),
+      isTutorialLevel: Boolean(this.currentPlan.isTutorial),
+      filmstripOpen: this.onboarding.filmstripOpen,
+      filmstripSlide: this.onboarding.filmstripSlide,
+      filmstripTotal: FILMSTRIP_SLIDE_COUNT,
+      roleFlashSec: this.onboarding.roleFlashSec,
+      tutorialActive: this.onboarding.tutorialActive,
+      tutorialStepIndex: activeBeat?.index ?? 0,
+      tutorialStepCount: 4,
+      tutorialPrompt: activeBeat?.prompt ?? '',
+      tutorialSub: activeBeat?.sub ?? '',
+      tutorialSpotlight: activeBeat?.spotlight ?? 'none',
+      deathTip: this.onboarding.getDeathTip(),
     };
   }
 
@@ -1109,27 +1262,36 @@ export class TinderGame {
       },
       setState: (state: string) => {
         if (state === 'title') {
+          this.onboarding.skipFilmstrip();
           this.phase = 'title';
+          this.loadLevel(FIRST_PLAYABLE_SECTOR_INDEX, true);
+        } else if (state === 'orientation') {
+          this.onboarding.skipFilmstrip();
+          this.mode = 'solo';
           this.loadLevel(0, true);
+          this.phase = 'playing';
         } else if (state === 'active-play') {
+          this.onboarding.skipFilmstrip();
           this.mode = 'party';
-          this.loadLevel(0, true);
+          this.loadLevel(FIRST_PLAYABLE_SECTOR_INDEX, true);
           this.phase = 'playing';
           this.player.x = -5.6;
           this.player.z = 3.2;
           this.cameraRig.snapTo(this.player.x, this.player.z);
           for (let i = 0; i < 15; i++) this.stepSim(1 / 60, i / 60);
         } else if (state === 'explosion') {
+          this.onboarding.skipFilmstrip();
           this.mode = 'party';
-          this.loadLevel(0, true);
+          this.loadLevel(FIRST_PLAYABLE_SECTOR_INDEX, true);
           this.phase = 'playing';
           this.player.x = -1.2;
           this.player.z = 3.2;
           this.fluid.injectBlast(-1.0, 3.2, 4.4, 17, 'YOU', 'Waved a match directly over the garage puddle');
           for (let i = 0; i < 10; i++) this.stepSim(1 / 60, i / 60);
         } else if (state === 'dead') {
+          this.onboarding.skipFilmstrip();
           this.mode = 'solo';
-          this.loadLevel(0, true);
+          this.loadLevel(FIRST_PLAYABLE_SECTOR_INDEX, true);
           this.phase = 'playing';
           this.player.x = -1.2;
           this.player.z = 3.2;
@@ -1138,8 +1300,9 @@ export class TinderGame {
           this.phase = 'dead';
           this.loop.setSlowMo(1);
         } else if (state === 'victory') {
+          this.onboarding.skipFilmstrip();
           this.mode = 'solo';
-          this.loadLevel(0, true);
+          this.loadLevel(FIRST_PLAYABLE_SECTOR_INDEX, true);
           this.triggerVictory();
         }
         return { state };

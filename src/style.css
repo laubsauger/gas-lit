@@ -1040,3 +1040,318 @@ body,
     transform: scale(1.08);
   }
 }
+
+/* Smooth cinematic fade-in after real-time aftermath beat */
+.overlay-backdrop.fade-in {
+  animation: backdropFadeIn 0.34s ease-out forwards;
+}
+
+.modal-card.fade-in-card {
+  animation: modalRiseIn 0.36s cubic-bezier(0.2, 1.15, 0.35, 1) forwards;
+}
+
+@keyframes backdropFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes modalRiseIn {
+  from { opacity: 0; transform: translateY(18px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Layer 1: 12-Second Jackbox × OSHA Comic Filmstrip */
+.filmstrip-card {
+  width: min(580px, 100%);
+  text-align: center;
+}
+
+.film-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.film-badge {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--hazard);
+}
+
+.film-dots {
+  display: flex;
+  gap: 6px;
+}
+
+.film-dot {
+  width: 22px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.16);
+  transition: background 0.2s ease;
+}
+
+.film-dot.done {
+  background: rgba(56, 242, 139, 0.72);
+}
+
+.film-dot.active {
+  background: var(--hazard);
+  box-shadow: 0 0 8px rgba(244, 185, 26, 0.65);
+}
+
+.film-stage {
+  border-radius: 12px;
+  overflow: hidden;
+  border: 2px solid rgba(244, 185, 26, 0.35);
+  background: #090c12;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+  margin-bottom: 14px;
+}
+
+.film-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.film-headline {
+  margin: 0 0 6px;
+  font-family: var(--font-display);
+  font-size: 26px;
+  letter-spacing: 0.04em;
+  color: var(--text);
+}
+
+.film-punchline {
+  margin: 0 0 18px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* Layer 2: PA Intercom Live Orientation Strip (Sector 00) */
+.pa-intercom {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: min(500px, 90vw);
+  max-width: 600px;
+  padding: 9px 14px 10px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  background: rgba(14, 17, 24, 0.9);
+  border: 2px solid var(--hazard);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.62);
+  pointer-events: auto;
+}
+
+.pa-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pa-tag {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--hazard);
+}
+
+.pa-pips {
+  display: flex;
+  gap: 5px;
+  margin-right: auto;
+}
+
+.pa-pip {
+  width: 14px;
+  height: 5px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.pa-pip.done {
+  background: var(--safe);
+}
+
+.pa-pip.active {
+  background: var(--hazard);
+  box-shadow: 0 0 6px rgba(244, 185, 26, 0.7);
+}
+
+.pa-skip-btn {
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.pa-skip-btn:hover {
+  background: rgba(244, 185, 26, 0.2);
+  border-color: var(--hazard);
+  color: var(--hazard);
+}
+
+.pa-prompt {
+  font-family: var(--font-display);
+  font-size: 16px;
+  letter-spacing: 0.03em;
+  color: #ffffff;
+}
+
+.pa-sub {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* HUD Spotlight Ring during Orientation Beats */
+.tutorial-spotlight {
+  box-shadow: 0 0 0 3px #f4b91a, 0 0 24px rgba(244, 185, 26, 0.72) !important;
+  animation: spotlightPulse 0.9s ease-in-out infinite alternate !important;
+}
+
+@keyframes spotlightPulse {
+  from { box-shadow: 0 0 0 2px #f4b91a, 0 0 14px rgba(244, 185, 26, 0.5); }
+  to { box-shadow: 0 0 0 4px #fde047, 0 0 30px rgba(250, 204, 21, 0.95); }
+}
+
+/* Layer 3: Party Chaos Pre-Round Asymmetric Role Card Flash */
+.role-flash-wrap {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 16;
+}
+
+.role-flash-card {
+  pointer-events: auto;
+  cursor: pointer;
+  width: min(440px, 90vw);
+  padding: 18px 22px;
+  border-radius: 14px;
+  background: rgba(14, 17, 25, 0.94);
+  border: 3px solid var(--role-accent, var(--hazard));
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.78), 0 0 28px rgba(0, 0, 0, 0.45);
+  text-align: center;
+  animation: modalRiseIn 0.26s cubic-bezier(0.2, 1.25, 0.35, 1) forwards;
+}
+
+.role-flash-kicker {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+
+.role-flash-title {
+  font-family: var(--font-display);
+  font-size: 32px;
+  letter-spacing: 0.05em;
+  color: var(--role-accent, var(--hazard));
+}
+
+.role-flash-gear {
+  display: inline-block;
+  margin: 4px 0 10px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #f8fafc;
+}
+
+.role-flash-headline {
+  font-family: var(--font-display);
+  font-size: 18px;
+  color: #ffffff;
+  margin-bottom: 4px;
+}
+
+.role-flash-sub {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.role-flash-tip {
+  margin-top: 12px;
+  padding-top: 9px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.18);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  color: #fde047;
+}
+
+/* Layer 4: Contextual First-Death Yellow OSHA Safety Tape */
+.safety-tape-tip {
+  margin: 12px 0 16px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: rgba(244, 185, 26, 0.14);
+  border: 1.5px solid rgba(244, 185, 26, 0.65);
+  color: #fef3c7;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.safety-tape-tag {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--hazard);
+  color: #14161b;
+  font-weight: 900;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+}
+
+.controls-pop-footer {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.pop-link-btn {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(244, 185, 26, 0.45);
+  background: rgba(244, 185, 26, 0.14);
+  color: var(--hazard);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.pop-link-btn:hover {
+  background: rgba(244, 185, 26, 0.26);
+}

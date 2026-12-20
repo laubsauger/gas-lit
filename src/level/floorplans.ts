@@ -1,6 +1,114 @@
 import type { FloorplanDef } from '../core/types';
 
+export const FIRST_PLAYABLE_SECTOR_INDEX = 1;
+
 export const FLOORPLANS: readonly FloorplanDef[] = [
+  {
+    id: 'sector-00-orientation',
+    name: 'SECTOR 00: DAY-ONE PROBATION',
+    subtitle: 'OSHA Safety Orientation — Light, Probe, Vent, Escape.',
+    isTutorial: true,
+    startLit: false,
+    width: 24,
+    depth: 16,
+    timeLimitSec: 99,
+    matchesStart: 6,
+    spawn: { x: -9.2, z: 3.6 },
+    partySpawns: [
+      { x: -9.2, z: 3.6 },
+      { x: -8.2, z: 4.8 },
+      { x: -10.1, z: 2.5 },
+    ],
+    exit: { x: 6.4, z: 2.8, radius: 1.7 },
+    rooms: [
+      {
+        id: 'probation-bay',
+        x: -6.0,
+        z: 0,
+        w: 11.4,
+        d: 14.8,
+        light: { x: -9.2, z: 3.6, color: 0xffd28a, intensity: 2.6, distance: 4.8, flicker: false },
+      },
+      {
+        id: 'probation-airlock',
+        x: 5.6,
+        z: 0,
+        w: 11.4,
+        d: 14.8,
+        light: { x: 6.8, z: -2.0, color: 0x7df7a6, intensity: 4.8, distance: 8.6, flicker: false },
+      },
+    ],
+    walls: [
+      // Perimeter walls
+      { x: 0, z: -7.75, w: 24, d: 0.5 },
+      { x: 0, z: 7.75, w: 24, d: 0.5 },
+      { x: -11.75, z: 0, w: 0.5, d: 16 },
+      { x: 11.75, z: 0, w: 0.5, d: 16 },
+      // Partition separating Probation Bay from Airlock Room (doorway z = 1.35..5.0)
+      { x: -0.2, z: -3.2, w: 0.5, d: 9.1 },
+      { x: -0.2, z: 6.3, w: 0.5, d: 2.8 },
+    ],
+    doors: [
+      {
+        id: 'door-probation',
+        doorType: 'vault-wheel',
+        hingeX: -0.2,
+        hingeZ: 1.35,
+        width: 3.65,
+        closedAngle: Math.PI * 0.5,
+        openAngle: -0.22,
+        initiallyOpen: false,
+      },
+    ],
+    fans: [
+      {
+        id: 'fan-probation-exhaust',
+        x: -2.2,
+        z: 6.6,
+        dirX: 0,
+        dirZ: -1,
+        strength: 18,
+        radius: 4.6,
+        initiallyOn: false,
+        exhaust: true,
+        switchX: -6.8,
+        switchZ: 5.6,
+      },
+    ],
+    ducts: [],
+    leaks: [
+      {
+        id: 'leak-probation-test',
+        x: -3.0,
+        z: 3.3,
+        dirX: -0.92,
+        dirZ: 0.14,
+        fuelRate: 0.16,
+        jetSpeed: 2.2,
+        valveX: -1.6,
+        valveZ: -0.4,
+      },
+    ],
+    puddles: [{ id: 'puddle-probation', x: -3.6, z: 3.2, radius: 1.05, evapRate: 0.14 }],
+    boilers: [],
+    flourSacks: [],
+    propaneTanks: [],
+    breakers: [],
+    props: [
+      { kind: 'barrel', x: -3.2, z: 2.1 },
+      { kind: 'crate', x: -10.2, z: -4.8, rotY: 0.2 },
+      { kind: 'workbench', x: -6.5, z: -6.3, rotY: 0 },
+      { kind: 'cone', x: -5.4, z: 4.5 },
+      { kind: 'cone', x: -5.4, z: 2.0 },
+      { kind: 'shelf', x: 8.6, z: -5.8, rotY: 0 },
+    ],
+    stencils: [
+      { x: -6.1, z: 3.3, text: 'PROBE [SPACE]', subtext: 'TEST GAS AHEAD →', color: '#f4b91a', width: 2.5 },
+      { x: -6.8, z: 4.85, text: 'FAN SWITCH', subtext: 'CLICK TO VENT', color: '#38f28b', width: 2.1 },
+      { x: -1.35, z: 3.2, text: 'SNUFF [E]', subtext: 'BEFORE DOOR', color: '#ff6b4a', width: 2.1 },
+      { x: 4.2, z: 2.8, text: 'AIRLOCK →', subtext: 'ESCAPE EXIT', color: '#38f28b', width: 2.4 },
+    ],
+  },
   {
     id: 'sector-01-garage',
     name: 'SECTOR 01: LEAKY GARAGE',
@@ -146,6 +254,11 @@ export const FLOORPLANS: readonly FloorplanDef[] = [
       { kind: 'crate', x: 6.4, z: 5.6, rotY: -0.25 },
       { kind: 'barrel', x: 2.5, z: -6.1 },
       { kind: 'crate', x: 1.4, z: -6.2, rotY: 0.12 },
+    ],
+    stencils: [
+      { x: -5.6, z: 4.55, text: 'EXHAUST FAN', subtext: 'VENT NEXT BAY', color: '#38f28b', width: 2.1 },
+      { x: -5.4, z: 2.95, text: 'SNUFF [E]?', subtext: 'SEALED BAY →', color: '#f4b91a', width: 2.0 },
+      { x: 7.4, z: -4.2, text: 'AIRLOCK →', subtext: 'EXIT', color: '#38f28b', width: 2.2 },
     ],
   },
 

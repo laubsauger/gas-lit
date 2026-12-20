@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
 import type { ModelLibrary } from '../assets/model-library';
-import type { FloorplanDef, RoomZoneDef } from '../core/types';
+import type { FloorStencilDef, FloorplanDef, RoomZoneDef } from '../core/types';
 import type { FluidSolver } from '../sim/fluid-solver';
 import type { HazardSystem } from '../sim/hazards';
 import type { MaterialLibrary } from './materials';
@@ -103,6 +103,7 @@ export class WorldBuilder {
   private exitWorldPos = { x: 0, z: 0 };
   private ownedMaterials: THREE.Material[] = [];
   private ownedGeometries: THREE.BufferGeometry[] = [];
+  private ownedTextures: THREE.Texture[] = [];
   private readonly sparkDummy = new THREE.Object3D();
   private readonly sparkLook = new THREE.Vector3();
   private lastSyncElapsed = 0;
@@ -121,6 +122,111 @@ export class WorldBuilder {
   private trackMat<T extends THREE.Material>(m: T): T {
     this.ownedMaterials.push(m);
     return m;
+  }
+
+  private trackTex<T extends THREE.Texture>(t: T): T {
+    this.ownedTextures.push(t);
+    return t;
+  }
+
+  /**
+   * High-visibility painted yellow/black industrial floor conduit stripe routed directly under
+   * switch-to-fan cables so players instantly see WHICH fan a switch controls without any text!
+   */
+  private addPaintedConduitStripe(
+    x0: number,
+    z0: number,
+    x1: number,
+    z1: number,
+    preferZFirst: boolean,
+  ): void {
+    const cornerX = preferZFirst ? x0 : x1;
+    const cornerZ = preferZFirst ? z1 : z0;
+
+    const addStripe = (ax: number, az: number, bx: number, bz: number) => {
+      const dx = bx - ax;
+      const dz = bz - az;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.12) return;
+      const stripe = new THREE.Mesh(
+        this.trackGeo(new THREE.PlaneGeometry(0.18, len)),
+        this.mats.hazardStripe,
+      );
+      stripe.rotation.x = -Math.PI * 0.5;
+      stripe.rotation.z = Math.atan2(dx, dz);
+      stripe.position.set((ax + bx) * 0.5, 0.013, (az + bz) * 0.5);
+      stripe.receiveShadow = true;
+      this.levelGroup.add(stripe);
+    };
+
+    addStripe(x0, z0, cornerX, cornerZ);
+    addStripe(cornerX, cornerZ, x1, z1);
+  }
+
+  /**
+   * Diegetic weathered industrial floor stencils (e.g. "PROBE [SPACE]", "AIRLOCK →", "FAN SWITCH")
+   * painted directly onto the concrete slab so puzzles read cleanly in-world.
+   */
+  private addFloorStencils(stencils?: FloorStencilDef[]): void {
+    if (!stencils || stencils.length === 0) return;
+    for (const st of stencils) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 192;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) continue;
+
+      const ink = st.color ?? '#f4b91a';
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Stencil frame corners (industrial spray-paint look)
+      ctx.strokeStyle = ink;
+      ctx.globalAlpha = 0.72;
+      ctx.lineWidth = 7;
+      ctx.strokeRect(14, 14, 484, 164);
+
+      ctx.fillStyle = 'rgba(10, 12, 16, 0.36)';
+      ctx.fillRect(18, 18, 476, 156);
+
+      ctx.globalAlpha = 0.88;
+      ctx.fillStyle = ink;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 54px "Impact", "Arial Black", sans-serif';
+      ctx.fillText(st.text, 256, st.subtext ? 76 : 96, 452);
+
+      if (st.subtext) {
+        ctx.globalAlpha = 0.78;
+        ctx.fillStyle = '#e5e7eb';
+        ctx.font = '800 30px "JetBrains Mono", monospace';
+        ctx.fillText(st.subtext, 256, 134, 452);
+      }
+
+      const tex = this.trackTex(new THREE.CanvasTexture(canvas));
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+
+      const w = st.width ?? 2.2;
+      const h = w * (192 / 512);
+      const mat = this.trackMat(
+        new MeshStandardNodeMaterial({
+          map: tex,
+          transparent: true,
+          opacity: 0.88,
+          roughness: 0.86,
+          metalness: 0.05,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+        }),
+      );
+      const mesh = new THREE.Mesh(this.trackGeo(new THREE.PlaneGeometry(w, h)), mat);
+      mesh.rotation.x = -Math.PI * 0.5;
+      mesh.rotation.z = st.rotY ?? 0;
+      mesh.position.set(st.x, 0.015, st.z);
+      mesh.receiveShadow = true;
+      this.levelGroup.add(mesh);
+    }
   }
 
   private addContactShadow(x: number, z: number, radiusX: number, radiusZ = radiusX): void {
@@ -245,6 +351,9 @@ export class WorldBuilder {
         this.levelGroup.add(chunk);
       }
     }
+
+    // Diegetic painted concrete floor stencils (orientation & industrial wayfinding)
+    this.addFloorStencils(plan.stencils);
 
     // 2. Concept A & B Cutaway Architecture: front south/west exterior walls cut low (0.44m)
     // so the 3/4 isometric camera looks cleanly INTO the diorama without wall occlusion!
@@ -548,6 +657,7 @@ export class WorldBuilder {
           metalness: 0.65,
         }),
       );
+      this.addPaintedConduitStripe(f.def.switchX, f.def.switchZ, f.def.x, f.def.z, true);
       this.addOrthogonalRun(f.def.switchX, f.def.switchZ, f.def.x, f.def.z, cableMat, 0.045, 0.045, true);
 
       this.fanVisuals.push({
@@ -1292,8 +1402,10 @@ export class WorldBuilder {
     }
     for (const g of this.ownedGeometries) g.dispose();
     for (const m of this.ownedMaterials) m.dispose();
+    for (const t of this.ownedTextures) t.dispose();
     this.ownedGeometries = [];
     this.ownedMaterials = [];
+    this.ownedTextures = [];
     this.doorVisuals = [];
     this.fanVisuals = [];
     this.valveVisuals = [];

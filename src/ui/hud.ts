@@ -1,4 +1,5 @@
 import type { DeathKind, GameMode, HudSnapshot, RoleKind } from '../core/types';
+import { ROLE_BRIEFINGS } from '../tutorial/onboarding';
 
 export interface HudCallbacks {
   onStart(mode: GameMode, rolePreference?: RoleKind | 'random'): void;
@@ -7,7 +8,131 @@ export interface HudCallbacks {
   onToggleMute(): void;
   onCleanFloor(): void;
   onBackToTitle(): void;
+  onFilmstripNext(): void;
+  onFilmstripSkip(): void;
+  onSkipTutorial(): void;
+  onReplayOrientation(): void;
+  onDismissRoleFlash(): void;
 }
+
+interface FilmstripSlide {
+  badge: string;
+  headline: string;
+  punchline: string;
+  svg: string;
+}
+
+const FILMSTRIP_SLIDES: readonly FilmstripSlide[] = [
+  {
+    badge: 'OSHA BRIEFING · 1 OF 4',
+    headline: 'REACH THE GREEN AIRLOCK',
+    punchline: 'The bunker is pitch-black. Your matchstick is your only light.',
+    svg: `<svg viewBox="0 0 320 150" class="film-svg">
+      <rect width="320" height="150" rx="10" fill="#090c12"/>
+      <radialGradient id="fmGlow" cx="28%" cy="56%" r="36%"><stop offset="0%" stop-color="#ffaa33" stop-opacity="0.55"/><stop offset="100%" stop-color="#ffaa33" stop-opacity="0"/></radialGradient>
+      <radialGradient id="fmExit" cx="84%" cy="52%" r="30%"><stop offset="0%" stop-color="#38f28b" stop-opacity="0.45"/><stop offset="100%" stop-color="#38f28b" stop-opacity="0"/></radialGradient>
+      <rect width="320" height="150" fill="url(#fmGlow)"/>
+      <rect width="320" height="150" fill="url(#fmExit)"/>
+      <rect x="242" y="28" width="52" height="94" rx="5" fill="#13261d" stroke="#38f28b" stroke-width="3"/>
+      <line x1="268" y1="28" x2="268" y2="122" stroke="#38f28b" stroke-width="2" opacity="0.7"/>
+      <text x="268" y="21" fill="#38f28b" font-family="Impact,sans-serif" font-size="11" text-anchor="middle" letter-spacing="1">AIRLOCK</text>
+      <path d="M134 78 L224 78" stroke="#38f28b" stroke-width="3" stroke-dasharray="7 6" opacity="0.7"/>
+      <polygon points="222,71 234,78 222,85" fill="#38f28b" opacity="0.85"/>
+      <g transform="translate(64,66)">
+        <rect x="-14" y="16" width="28" height="36" rx="7" fill="#f97316"/>
+        <rect x="-14" y="29" width="28" height="5" fill="#e2e8f0"/>
+        <circle cx="0" cy="4" r="12" fill="#f5d0a9"/>
+        <path d="M-14 2 A14 12 0 0 1 14 2 Z" fill="#facc15"/>
+        <rect x="-16" y="1" width="32" height="4" rx="2" fill="#eab308"/>
+        <line x1="12" y1="22" x2="32" y2="12" stroke="#f97316" stroke-width="5" stroke-linecap="round"/>
+        <line x1="32" y1="12" x2="36" y2="2" stroke="#e2c49c" stroke-width="2.6" stroke-linecap="round"/>
+        <path d="M36 -14 C42 -5 41 2 36 4 C31 2 30 -5 36 -14 Z" fill="#ff9d2e"/>
+        <path d="M36 -8 C39 -3 38 1 36 2 C34 1 33 -3 36 -8 Z" fill="#fff3b0"/>
+      </g>
+    </svg>`,
+  },
+  {
+    badge: 'OSHA BRIEFING · 2 OF 4',
+    headline: 'GAS IS INVISIBLE. FIRE IS FATAL.',
+    punchline: 'Watch your Gas Meter. Hold [SPACE] to probe doorways ahead.',
+    svg: `<svg viewBox="0 0 320 150" class="film-svg">
+      <rect width="320" height="150" rx="10" fill="#10131c"/>
+      <path d="M18 110 Q46 84 72 104 T128 96 T174 106" stroke="#a3e635" stroke-width="3" fill="none" opacity="0.45" stroke-dasharray="6 5"/>
+      <path d="M26 88 Q54 62 84 82 T146 74" stroke="#facc15" stroke-width="2.5" fill="none" opacity="0.4" stroke-dasharray="5 5"/>
+      <g transform="translate(18,22)">
+        <rect x="0" y="0" width="134" height="94" rx="10" fill="#1e2430" stroke="#475569" stroke-width="2.5"/>
+        <path d="M16 74 A52 52 0 0 1 118 74 Z" fill="#0c1017" stroke="#334155" stroke-width="2"/>
+        <path d="M24 72 A44 44 0 0 1 54 34" fill="none" stroke="#22c55e" stroke-width="6"/>
+        <path d="M56 33 A44 44 0 0 1 96 42" fill="none" stroke="#f4b91a" stroke-width="6"/>
+        <path d="M98 44 A44 44 0 0 1 110 72" fill="none" stroke="#ff2e4c" stroke-width="7"/>
+        <line x1="67" y1="72" x2="105" y2="52" stroke="#ff3b4e" stroke-width="3.5" stroke-linecap="round"/>
+        <circle cx="67" cy="72" r="5" fill="#f4b91a"/>
+        <text x="67" y="88" fill="#ff5b73" font-family="monospace" font-size="10" font-weight="900" text-anchor="middle">94% LEL · DANGER</text>
+      </g>
+      <g transform="translate(172,22)">
+        <path d="M74 12 L86 38 L114 26 L98 54 L126 66 L96 76 L104 102 L74 84 L44 102 L52 76 L22 66 L50 54 L34 26 L62 38 Z" fill="#ff6b14"/>
+        <path d="M74 28 L82 46 L100 39 L90 56 L108 64 L88 70 L94 86 L74 75 L54 86 L60 70 L40 64 L58 56 L48 39 L66 46 Z" fill="#ffe066"/>
+        <text x="74" y="66" fill="#181216" font-family="Impact,sans-serif" font-size="18" text-anchor="middle">BOOM!</text>
+      </g>
+    </svg>`,
+  },
+  {
+    badge: 'OSHA BRIEFING · 3 OF 4',
+    headline: 'VENT IT — OR GO DARK',
+    punchline: 'Click Exhaust Fans to clear fumes, or press [E] to snuff your match at doors.',
+    svg: `<svg viewBox="0 0 320 150" class="film-svg">
+      <rect width="320" height="150" rx="10" fill="#0d111a"/>
+      <line x1="160" y1="12" x2="160" y2="138" stroke="#334155" stroke-width="2" stroke-dasharray="4 4"/>
+      <g transform="translate(16,18)">
+        <circle cx="64" cy="48" r="32" fill="#1e293b" stroke="#38f28b" stroke-width="3"/>
+        <path d="M64 20 L72 48 L56 48 Z M90 62 L64 56 L72 42 Z M38 62 L56 42 L64 56 Z" fill="#f4b91a"/>
+        <circle cx="64" cy="48" r="7" fill="#94a3b8"/>
+        <path d="M22 92 Q64 82 108 92" stroke="#38bdf8" stroke-width="3" fill="none" stroke-linecap="round"/>
+        <path d="M30 104 Q64 96 102 104" stroke="#38bdf8" stroke-width="2.5" fill="none" stroke-linecap="round" opacity="0.65"/>
+        <text x="64" y="122" fill="#38f28b" font-family="Impact,sans-serif" font-size="13" text-anchor="middle">FLIP EXHAUST FANS</text>
+      </g>
+      <g transform="translate(176,18)">
+        <rect x="34" y="16" width="60" height="72" rx="5" fill="#262c38" stroke="#f4b91a" stroke-width="2.5"/>
+        <circle cx="64" cy="52" r="16" fill="none" stroke="#f4b91a" stroke-width="3.5"/>
+        <line x1="64" y1="36" x2="64" y2="68" stroke="#f4b91a" stroke-width="2.5"/>
+        <line x1="48" y1="52" x2="80" y2="52" stroke="#f4b91a" stroke-width="2.5"/>
+        <rect x="8" y="34" width="24" height="24" rx="5" fill="#181c24" stroke="#f97316" stroke-width="2"/>
+        <text x="20" y="51" fill="#f97316" font-family="monospace" font-size="14" font-weight="900" text-anchor="middle">E</text>
+        <text x="64" y="108" fill="#cbd5e1" font-family="monospace" font-size="9.5" font-weight="800" text-anchor="middle">SNUFF BEFORE OPENING</text>
+        <text x="64" y="122" fill="#ff7b14" font-family="Impact,sans-serif" font-size="13" text-anchor="middle">GO DARK TO CROSS</text>
+      </g>
+    </svg>`,
+  },
+  {
+    badge: 'OSHA BRIEFING · 4 OF 4',
+    headline: 'ONE CREW. SPLIT GEAR.',
+    punchline: 'In Party Chaos, tools are split. If a coworker explodes, loot their boots!',
+    svg: `<svg viewBox="0 0 320 150" class="film-svg">
+      <rect width="320" height="150" rx="10" fill="#10111a"/>
+      <g transform="translate(56,42)">
+        <circle cx="0" cy="12" r="14" fill="#facc15"/><rect x="-15" y="28" width="30" height="32" rx="7" fill="#ff7b14"/>
+        <text x="0" y="80" fill="#ff7b14" font-family="Impact,sans-serif" font-size="12" text-anchor="middle">TORCH</text>
+        <text x="0" y="93" fill="#94a3b8" font-family="monospace" font-size="8.5" text-anchor="middle">LIGHT ONLY</text>
+      </g>
+      <g transform="translate(132,42)">
+        <circle cx="0" cy="12" r="14" fill="#38bdf8"/><rect x="-15" y="28" width="30" height="32" rx="7" fill="#0284c7"/>
+        <text x="0" y="80" fill="#38bdf8" font-family="Impact,sans-serif" font-size="12" text-anchor="middle">METER</text>
+        <text x="0" y="93" fill="#94a3b8" font-family="monospace" font-size="8.5" text-anchor="middle">PROBE ONLY</text>
+      </g>
+      <g transform="translate(208,42)">
+        <circle cx="0" cy="12" r="14" fill="#fde047"/><rect x="-15" y="28" width="30" height="32" rx="7" fill="#ca8a04"/>
+        <text x="0" y="80" fill="#fde047" font-family="Impact,sans-serif" font-size="12" text-anchor="middle">WRENCH</text>
+        <text x="0" y="93" fill="#94a3b8" font-family="monospace" font-size="8.5" text-anchor="middle">DOORS &amp; FANS</text>
+      </g>
+      <g transform="translate(274,78)">
+        <rect x="-14" y="6" width="28" height="18" rx="4" fill="#b91c1c" stroke="#facc15" stroke-width="2"/>
+        <text x="0" y="19" fill="#fef08a" font-family="monospace" font-size="8" font-weight="900" text-anchor="middle">LOOT</text>
+        <path d="M0 -8 L0 2" stroke="#facc15" stroke-width="2.5"/>
+        <polygon points="-5,-2 5,-2 0,4" fill="#facc15"/>
+      </g>
+    </svg>`,
+  },
+];
 
 const DEATH_POSTERS: Record<DeathKind, string> = {
   blast: `<svg viewBox="0 0 180 110" class="death-svg"><rect width="180" height="110" rx="8" fill="#181216"/><path d="M90 12 L104 38 L136 22 L120 52 L152 62 L118 72 L126 98 L90 80 L54 98 L62 72 L28 62 L60 52 L44 22 L76 38 Z" fill="#ff7b14" opacity="0.9"/><path d="M90 26 L99 44 L118 36 L108 55 L128 62 L106 68 L112 84 L90 73 L68 84 L74 68 L52 62 L72 55 L62 36 L81 44 Z" fill="#ffe066"/><g transform="translate(56,66)"><rect x="0" y="12" width="18" height="14" rx="4" fill="#14161b"/><rect x="4" y="0" width="10" height="14" rx="2" fill="#1e222b"/><path d="M8 -2 Q4 -12 10 -18" stroke="#9ca3af" stroke-width="2.5" fill="none" stroke-linecap="round"/></g><g transform="translate(104,68)"><rect x="0" y="10" width="18" height="14" rx="4" fill="#14161b"/><rect x="4" y="-2" width="10" height="14" rx="2" fill="#1e222b"/><path d="M9 -4 Q14 -14 8 -20" stroke="#9ca3af" stroke-width="2.5" fill="none" stroke-linecap="round"/></g><g transform="translate(122,20) rotate(22)"><path d="M0 14 A14 12 0 0 1 28 14 Z" fill="#facc15"/><rect x="-3" y="13" width="34" height="4" rx="2" fill="#eab308"/></g></svg>`,
@@ -60,12 +185,17 @@ export class HudController {
   private lastStatusKey = '';
   private lastMuted: boolean | null = null;
   private lastPolaroidId = -1;
+  private lastFilmstripKey = '';
+  private lastRoleFlashKey = '';
+  private lastTutorialKey = '';
 
   // Live HUD element refs
   private sectorTitleEl: HTMLElement | null = null;
   private sectorSubEl: HTMLElement | null = null;
   private rolePillEl: HTMLElement | null = null;
   private polaroidEl: HTMLElement | null = null;
+  private paIntercomEl: HTMLElement | null = null;
+  private roleFlashEl: HTMLElement | null = null;
   private timerEl: HTMLElement | null = null;
   private gaugeCasingEl: HTMLElement | null = null;
   private matchbookCardEl: HTMLElement | null = null;
@@ -122,9 +252,14 @@ export class HudController {
       </div>
 
       <div class="hud-center-banner">
+        <!-- OSHA PA Intercom Live Orientation Objective Strip (Sector 00 only) -->
+        <div data-el="pa-intercom" class="pa-intercom" style="display:none;"></div>
         <div data-el="hint" class="hint-chip" style="display:none;"></div>
         <div data-el="banner" class="banner-pill" style="display:none;"></div>
       </div>
+
+      <!-- Party Chaos 3.4s Pre-Round Asymmetric Role Card Flash -->
+      <div data-el="role-flash" class="role-flash-wrap" style="display:none;"></div>
 
       <div class="hud-bottom">
         <!-- Illustrated Vintage Cardboard Matchbook + Compact Action Chips -->
@@ -231,6 +366,9 @@ export class HudController {
         <div><kbd>RMB</kbd> Hold to Cup &amp; Shield Flame</div>
         <div><kbd>Q</kbd> Toss Lit Match (0.4s fuse)</div>
         <div><kbd>R</kbd> Instant Retry · <kbd>M</kbd> Mute</div>
+        <div class="controls-pop-footer">
+          <button class="pop-link-btn" data-el="pop-orient-btn">REPLAY OSHA ORIENTATION</button>
+        </div>
       </div>
 
       <div data-el="overlay"></div>
@@ -240,6 +378,8 @@ export class HudController {
     this.sectorSubEl = this.root.querySelector('[data-el="sector-sub"]');
     this.rolePillEl = this.root.querySelector('[data-el="role-pill"]');
     this.polaroidEl = this.root.querySelector('[data-el="polaroid"]');
+    this.paIntercomEl = this.root.querySelector('[data-el="pa-intercom"]');
+    this.roleFlashEl = this.root.querySelector('[data-el="role-flash"]');
     this.timerEl = this.root.querySelector('[data-el="timer"]');
     this.gaugeCasingEl = this.root.querySelector('[data-el="gauge-casing"]');
     this.matchbookCardEl = this.root.querySelector('[data-el="matchbook-card"]');
@@ -262,6 +402,10 @@ export class HudController {
     const pop = this.root.querySelector('[data-el="controls-pop"]');
     this.root.querySelector('[data-el="help-btn"]')?.addEventListener('click', () => {
       pop?.classList.toggle('open');
+    });
+    this.root.querySelector('[data-el="pop-orient-btn"]')?.addEventListener('click', () => {
+      pop?.classList.remove('open');
+      this.cb.onReplayOrientation();
     });
 
     this.muteBtnEl?.addEventListener('click', () => this.cb.onToggleMute());
@@ -302,14 +446,87 @@ export class HudController {
 
     if (this.matchbookCardEl) {
       this.matchbookCardEl.classList.toggle('gear-locked', !s.hasMatches);
+      this.matchbookCardEl.classList.toggle(
+        'tutorial-spotlight',
+        s.tutorialActive && s.phase === 'playing' && !s.filmstripOpen && s.tutorialSpotlight === 'matchbook',
+      );
     }
     if (this.gaugeCasingEl) {
       this.gaugeCasingEl.classList.toggle('gear-locked', !s.hasMeter);
+      this.gaugeCasingEl.classList.toggle(
+        'tutorial-spotlight',
+        s.tutorialActive && s.phase === 'playing' && !s.filmstripOpen && s.tutorialSpotlight === 'meter',
+      );
     }
 
     if (this.timerEl) {
-      this.timerEl.textContent = s.timerSec.toFixed(1);
-      this.timerEl.classList.toggle('urgent', s.timerSec < 12 && s.phase === 'playing');
+      if (s.isTutorialLevel) {
+        this.timerEl.textContent = 'TRAIN';
+        this.timerEl.classList.remove('urgent');
+      } else {
+        this.timerEl.textContent = s.timerSec.toFixed(1);
+        this.timerEl.classList.toggle('urgent', s.timerSec < 12 && s.phase === 'playing');
+      }
+    }
+
+    // PA Intercom live hands-on orientation strip (Sector 00)
+    if (this.paIntercomEl) {
+      const showPa = s.tutorialActive && s.phase === 'playing' && !s.filmstripOpen;
+      if (showPa) {
+        this.paIntercomEl.style.display = 'flex';
+        const tutKey = `${s.tutorialStepIndex}|${s.tutorialPrompt}`;
+        if (tutKey !== this.lastTutorialKey) {
+          this.lastTutorialKey = tutKey;
+          let pips = '';
+          for (let i = 0; i < s.tutorialStepCount; i++) {
+            const cls = i < s.tutorialStepIndex ? 'done' : i === s.tutorialStepIndex ? 'active' : '';
+            pips += `<span class="pa-pip ${cls}"></span>`;
+          }
+          this.paIntercomEl.innerHTML = `
+            <div class="pa-head">
+              <span class="pa-tag">OSHA PA INTERCOM · ORIENTATION</span>
+              <div class="pa-pips">${pips}</div>
+              <button class="pa-skip-btn" data-action="skip-tut">SKIP TO SECTOR 01 →</button>
+            </div>
+            <div class="pa-prompt">${s.tutorialPrompt}</div>
+            <div class="pa-sub">${s.tutorialSub}</div>
+          `;
+          this.paIntercomEl.querySelector('[data-action="skip-tut"]')?.addEventListener('click', () => {
+            this.cb.onSkipTutorial();
+          });
+        }
+      } else {
+        this.paIntercomEl.style.display = 'none';
+      }
+    }
+
+    // Party Chaos Pre-Round Asymmetric Role Card Flash
+    if (this.roleFlashEl) {
+      const showFlash = s.roleFlashSec > 0 && s.phase === 'playing' && !s.filmstripOpen && s.mode === 'party';
+      if (showFlash) {
+        this.roleFlashEl.style.display = 'flex';
+        const fk = `${s.playerRole}|${s.levelIndex}`;
+        if (fk !== this.lastRoleFlashKey) {
+          this.lastRoleFlashKey = fk;
+          const info = ROLE_BRIEFINGS[s.playerRole];
+          this.roleFlashEl.innerHTML = `
+            <div class="role-flash-card" style="--role-accent:${info.accent}" data-action="dismiss-role">
+              <div class="role-flash-kicker">SHIFT ASSIGNMENT · CLICK OR MOVE TO BEGIN</div>
+              <div class="role-flash-title">${info.title}</div>
+              <div class="role-flash-gear">${info.gearTag}</div>
+              <div class="role-flash-headline">${info.headline}</div>
+              <div class="role-flash-sub">${info.subline}</div>
+              <div class="role-flash-tip">PRO TIP: IF A COWORKER EXPLODES, WALK OVER THEIR GEAR TO LOOT IT.</div>
+            </div>
+          `;
+          this.roleFlashEl.querySelector('[data-action="dismiss-role"]')?.addEventListener('click', () => {
+            this.cb.onDismissRoleFlash();
+          });
+        }
+      } else {
+        this.roleFlashEl.style.display = 'none';
+        this.lastRoleFlashKey = '';
+      }
     }
 
     // Update Analog Industrial Gas Meter needle + LEDs + status iconography!
@@ -384,10 +601,20 @@ export class HudController {
 
     if (this.chipFlameEl) {
       this.chipFlameEl.classList.toggle('active-warm', s.flameLit);
+      this.chipFlameEl.classList.toggle(
+        'tutorial-spotlight',
+        s.tutorialActive && s.phase === 'playing' && !s.filmstripOpen && s.tutorialSpotlight === 'flame',
+      );
       const lbl = this.chipFlameEl.querySelector('[data-el="chip-flame-lbl"]');
       if (lbl) lbl.textContent = s.flameLit ? 'SNUFF' : 'STRIKE';
     }
-    if (this.chipProbeEl) this.chipProbeEl.classList.toggle('active-amber', s.probing);
+    if (this.chipProbeEl) {
+      this.chipProbeEl.classList.toggle('active-amber', s.probing);
+      this.chipProbeEl.classList.toggle(
+        'tutorial-spotlight',
+        s.tutorialActive && s.phase === 'playing' && !s.filmstripOpen && s.tutorialSpotlight === 'meter',
+      );
+    }
     if (this.chipCupEl) this.chipCupEl.classList.toggle('active-warm', s.flameShielded);
 
     if (this.muteBtnEl && this.lastMuted !== s.muted) {
@@ -427,16 +654,58 @@ export class HudController {
       }
     }
 
-    if (s.phase !== this.lastPhase || s.mode !== this.lastMode || s.levelIndex !== this.lastLevelIdx) {
+    const filmKey = s.filmstripOpen ? `open:${s.filmstripSlide}` : 'closed';
+    if (
+      s.phase !== this.lastPhase ||
+      s.mode !== this.lastMode ||
+      s.levelIndex !== this.lastLevelIdx ||
+      filmKey !== this.lastFilmstripKey
+    ) {
       this.lastPhase = s.phase;
       this.lastMode = s.mode;
       this.lastLevelIdx = s.levelIndex;
+      this.lastFilmstripKey = filmKey;
       this.renderOverlay(s);
     }
   }
 
   private renderOverlay(s: HudSnapshot): void {
     if (!this.overlayEl) return;
+
+    // Layer 1: 12-Second Jackbox-Style OSHA Safety Filmstrip Briefing
+    if (s.filmstripOpen) {
+      const slide = FILMSTRIP_SLIDES[Math.min(s.filmstripSlide, FILMSTRIP_SLIDES.length - 1)];
+      const isLast = s.filmstripSlide >= s.filmstripTotal - 1;
+      let dots = '';
+      for (let i = 0; i < s.filmstripTotal; i++) {
+        dots += `<span class="film-dot ${i === s.filmstripSlide ? 'active' : i < s.filmstripSlide ? 'done' : ''}"></span>`;
+      }
+      this.overlayEl.innerHTML = `
+        <div class="overlay-backdrop fade-in">
+          <div class="modal-card filmstrip-card">
+            <div class="hazard-ribbon"></div>
+            <div class="film-top-row">
+              <span class="film-badge">${slide.badge}</span>
+              <div class="film-dots">${dots}</div>
+            </div>
+            <div class="film-stage">${slide.svg}</div>
+            <h2 class="film-headline">${slide.headline}</h2>
+            <p class="film-punchline">${slide.punchline}</p>
+            <div class="btn-row">
+              <button class="cta-btn" data-action="film-next">${isLast ? 'START SHIFT [SPACE]' : 'NEXT SLIDE [SPACE]'}</button>
+              <button class="cta-btn secondary" data-action="film-skip">SKIP BRIEFING</button>
+            </div>
+          </div>
+        </div>
+      `;
+      this.overlayEl.querySelector('[data-action="film-next"]')?.addEventListener('click', () => {
+        this.cb.onFilmstripNext();
+      });
+      this.overlayEl.querySelector('[data-action="film-skip"]')?.addEventListener('click', () => {
+        this.cb.onFilmstripSkip();
+      });
+      return;
+    }
 
     if (s.phase === 'playing' || s.phase === 'killcam') {
       this.overlayEl.innerHTML = '';
@@ -473,6 +742,7 @@ export class HudController {
             </div>
             <div class="btn-row">
               <button class="cta-btn" data-action="start">STRIKE MATCH &amp; ENTER</button>
+              <button class="cta-btn secondary" data-action="orientation">OSHA ORIENTATION</button>
             </div>
           </div>
         </div>
@@ -500,13 +770,19 @@ export class HudController {
       this.overlayEl.querySelector('[data-action="start"]')?.addEventListener('click', () => {
         this.cb.onStart(this.selectedMode, this.selectedRole);
       });
+      this.overlayEl.querySelector('[data-action="orientation"]')?.addEventListener('click', () => {
+        this.cb.onReplayOrientation();
+      });
       return;
     }
 
     if (s.phase === 'dead') {
+      const tipHtml = s.deathTip
+        ? `<div class="safety-tape-tip"><span class="safety-tape-tag">OSHA SAFETY TIP</span>${s.deathTip}</div>`
+        : '';
       this.overlayEl.innerHTML = `
-        <div class="overlay-backdrop">
-          <div class="modal-card danger">
+        <div class="overlay-backdrop fade-in">
+          <div class="modal-card danger fade-in-card">
             <div class="hazard-ribbon"></div>
             <div class="death-poster-wrap">
               ${DEATH_POSTERS[s.deathKind]}
@@ -518,6 +794,7 @@ export class HudController {
               <div class="award-title">${s.awardTitle}</div>
               <div class="award-line">${s.awardLine}</div>
             </div>
+            ${tipHtml}
             <div class="btn-row">
               <button class="cta-btn danger-btn" data-action="retry">INSTANT RETRY [R]</button>
               <button class="cta-btn secondary" data-action="title">CHANGE MODE</button>
@@ -532,15 +809,29 @@ export class HudController {
 
     if (s.phase === 'victory') {
       const isFinal = s.levelIndex >= s.levelCount - 1;
+      const headline = s.isTutorialLevel
+        ? 'OSHA CERTIFIED (BARELY)!'
+        : isFinal
+          ? 'FACILITY CLEARED!'
+          : 'SECTOR ESCAPED!';
+      const nextBtnLabel = s.isTutorialLevel
+        ? 'ENTER SECTOR 01: LEAKY GARAGE'
+        : isFinal
+          ? 'PLAY AGAIN FROM SECTOR 01'
+          : 'NEXT FACILITY SECTOR';
       this.overlayEl.innerHTML = `
-        <div class="overlay-backdrop">
-          <div class="modal-card victory">
+        <div class="overlay-backdrop fade-in">
+          <div class="modal-card victory fade-in-card">
             <div class="hazard-ribbon"></div>
             <h2 class="game-logo" style="color:var(--safe);font-size:32px;">
-              ${isFinal ? 'FACILITY CLEARED!' : 'SECTOR ESCAPED!'}
+              ${headline}
             </h2>
             <p class="modal-subtitle">
-              Cleared in <strong>${s.victoryTimeSec.toFixed(1)}s</strong> with <strong>${s.matchesLeft}</strong> spare matches and <strong>${s.deathsTotal}</strong> workplace incidents on the floor.
+              ${
+                s.isTutorialLevel
+                  ? 'You lit a match, probed invisible fumes, vented a bay, and escaped in one piece. Real shift starts now.'
+                  : `Cleared in <strong>${s.victoryTimeSec.toFixed(1)}s</strong> with <strong>${s.matchesLeft}</strong> spare matches and <strong>${s.deathsTotal}</strong> workplace incidents on the floor.`
+              }
             </p>
             <div class="award-box" style="border-left-color:var(--safe);">
               <div class="award-label" style="color:var(--safe);">SHIFT SUPERLATIVE</div>
@@ -549,7 +840,7 @@ export class HudController {
             </div>
             <div class="btn-row">
               <button class="cta-btn safe-btn" data-action="next">
-                ${isFinal ? 'PLAY AGAIN FROM SECTOR 01' : 'NEXT FACILITY SECTOR'}
+                ${nextBtnLabel}
               </button>
               <button class="cta-btn secondary" data-action="retry">REPLAY SECTOR</button>
             </div>
