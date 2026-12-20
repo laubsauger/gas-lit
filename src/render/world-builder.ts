@@ -11,10 +11,30 @@ interface DoorVisual {
   slab: THREE.Group;
 }
 
+interface BreakerSpark {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+}
+
 interface BreakerVisual {
   light: THREE.PointLight;
+  arcGroup: THREE.Group;
+  arcLines: THREE.Line[];
+  arcCore: THREE.Mesh;
+  sparkInst: THREE.InstancedMesh;
+  sparks: BreakerSpark[];
+  burstTimer: number;
   x: number;
   z: number;
+  fwdX: number;
+  fwdZ: number;
 }
 
 interface FanVisual {
@@ -73,6 +93,9 @@ export class WorldBuilder {
   private interactRing: THREE.Mesh | null = null;
   private ownedMaterials: THREE.Material[] = [];
   private ownedGeometries: THREE.BufferGeometry[] = [];
+  private readonly sparkDummy = new THREE.Object3D();
+  private readonly sparkLook = new THREE.Vector3();
+  private lastSyncElapsed = 0;
 
   constructor(mats: MaterialLibrary, models: ModelLibrary) {
     this.mats = mats;
@@ -611,7 +634,36 @@ export class WorldBuilder {
       this.propaneVisuals.push({ group, bodyMat });
     }
 
-    // 10b. Sparking High-Voltage Breaker Panels (Blender breaker-panel.glb + flickering arc light!)
+    // 10b. Sparking High-Voltage Breaker Panels (Blender breaker-panel.glb + live 3D lightning arcs + flying spark shower!)
+    const arcLineMat = this.trackMat(
+      new THREE.LineBasicMaterial({
+        color: 0x9beeff,
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    const arcCoreMat = this.trackMat(
+      new MeshBasicNodeMaterial({
+        color: 0xd8f8ff,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    const breakerSparkGeo = this.trackGeo(new THREE.BoxGeometry(0.032, 0.032, 0.28));
+    const breakerSparkMat = this.trackMat(
+      new MeshStandardNodeMaterial({
+        color: 0xe6fbff,
+        emissive: 0x5ee4ff,
+        emissiveIntensity: 6.5,
+        roughness: 0.1,
+      }),
+    );
+    const arcCoreGeo = this.trackGeo(new THREE.OctahedronGeometry(0.14, 1));
+
     for (const br of hazards.breakers) {
       const g = this.models.clone('breaker-panel');
       g.position.set(br.def.x, 0, br.def.z);
@@ -619,10 +671,65 @@ export class WorldBuilder {
       this.levelGroup.add(g);
       this.addContactShadow(br.def.x, br.def.z, 0.55);
 
-      const arcLight = new THREE.PointLight(0x38d9ff, 0, 5.2, 1.8);
-      arcLight.position.set(br.def.x, 1.25, br.def.z);
+      // Facing normal of the breaker cabinet (+Z rotated by rotY)
+      const fwdX = Math.sin(br.def.rotY);
+      const fwdZ = Math.cos(br.def.rotY);
+      const faceX = br.def.x + fwdX * 0.24;
+      const faceZ = br.def.z + fwdZ * 0.24;
+
+      const arcLight = new THREE.PointLight(0x52e0ff, 0, 5.8, 1.8);
+      arcLight.position.set(faceX + fwdX * 0.12, 1.28, faceZ + fwdZ * 0.12);
       this.levelGroup.add(arcLight);
-      this.breakerVisuals.push({ light: arcLight, x: br.def.x, z: br.def.z });
+
+      const arcGroup = new THREE.Group();
+      arcGroup.position.set(faceX, 1.24, faceZ);
+      arcGroup.rotation.y = br.def.rotY;
+      this.levelGroup.add(arcGroup);
+
+      const arcLines: THREE.Line[] = [];
+      for (let k = 0; k < 3; k++) {
+        const pts: THREE.Vector3[] = [];
+        for (let p = 0; p < 7; p++) pts.push(new THREE.Vector3(0, 0, 0));
+        const lineGeo = this.trackGeo(new THREE.BufferGeometry().setFromPoints(pts));
+        const line = new THREE.Line(lineGeo, arcLineMat);
+        line.renderOrder = 18;
+        arcGroup.add(line);
+        arcLines.push(line);
+      }
+
+      const arcCore = new THREE.Mesh(arcCoreGeo, arcCoreMat);
+      arcCore.renderOrder = 19;
+      arcCore.visible = false;
+      arcGroup.add(arcCore);
+
+      const maxSparks = 22;
+      const sparkInst = new THREE.InstancedMesh(breakerSparkGeo, breakerSparkMat, maxSparks);
+      sparkInst.frustumCulled = false;
+      sparkInst.renderOrder = 18;
+      this.sparkDummy.scale.set(0, 0, 0);
+      this.sparkDummy.updateMatrix();
+      for (let s = 0; s < maxSparks; s++) sparkInst.setMatrixAt(s, this.sparkDummy.matrix);
+      sparkInst.instanceMatrix.needsUpdate = true;
+      this.levelGroup.add(sparkInst);
+
+      const sparks: BreakerSpark[] = [];
+      for (let s = 0; s < maxSparks; s++) {
+        sparks.push({ active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 0.4 });
+      }
+
+      this.breakerVisuals.push({
+        light: arcLight,
+        arcGroup,
+        arcLines,
+        arcCore,
+        sparkInst,
+        sparks,
+        burstTimer: 0,
+        x: br.def.x,
+        z: br.def.z,
+        fwdX,
+        fwdZ,
+      });
     }
 
     // 11. Heavy Sliding Steel EXIT AIRLOCK Portal + Entry Airlock Bulkhead!
@@ -699,19 +806,19 @@ export class WorldBuilder {
       this.addProp(prop.kind, prop.x, prop.z, prop.rotY ?? 0);
     }
 
-    // 13. Pulsing floor ring highlighting the nearest interactable (door, fan switch, gas valve)
+    // 13. Subtle pulsing floor ring highlighting the nearest interactable (restrained moody amber!)
     const ringMat = this.trackMat(
       new MeshStandardNodeMaterial({
         color: 0xf4b91a,
-        emissive: 0xf4b91a,
-        emissiveIntensity: 2.2,
+        emissive: 0xd99b14,
+        emissiveIntensity: 0.95,
         transparent: true,
-        opacity: 0.8,
-        roughness: 0.2,
+        opacity: 0.46,
+        roughness: 0.3,
         depthWrite: false,
       }),
     );
-    const interactRing = new THREE.Mesh(this.trackGeo(new THREE.RingGeometry(0.55, 0.72, 24)), ringMat);
+    const interactRing = new THREE.Mesh(this.trackGeo(new THREE.RingGeometry(0.58, 0.66, 28)), ringMat);
     interactRing.rotation.x = -Math.PI * 0.5;
     interactRing.position.y = 0.06;
     interactRing.visible = false;
@@ -904,18 +1011,122 @@ export class WorldBuilder {
       }
     }
 
-    // Sparking electrical breaker arc lights (strictly hidden behind closed rooms!)
+    const dt = Math.min(0.05, Math.max(0.001, elapsed - this.lastSyncElapsed));
+    this.lastSyncElapsed = elapsed;
+
+    // Sparking high-voltage electrical breakers: live jagged lightning arcs + bouncing spark showers!
     for (let i = 0; i < hazards.breakers.length; i++) {
       const br = hazards.breakers[i];
       const bv = this.breakerVisuals[i];
       if (!bv) continue;
       const open = !fluid || fluid.isWorldPointVisible(bv.x, bv.z);
-      if (!open || !br.sparking) {
+      const active = open && br.sparking;
+      bv.arcGroup.visible = active;
+      bv.sparkInst.visible = open;
+
+      if (!active) {
         bv.light.intensity = 0;
+        bv.burstTimer = 0;
       } else {
-        const flash = br.justSparked ? 16 : Math.sin(elapsed * 47 + i * 5) > 0.72 ? 6.5 : 1.2;
-        bv.light.intensity = flash;
+        if (br.justSparked) {
+          bv.burstTimer = 0.36;
+          // Emit a shower of bright blue-white sparks flying outward from the breaker face!
+          const faceX = bv.x + bv.fwdX * 0.26;
+          const faceZ = bv.z + bv.fwdZ * 0.26;
+          let spawned = 0;
+          for (let s = 0; s < bv.sparks.length && spawned < 16; s++) {
+            const sp = bv.sparks[s];
+            if (!sp.active) {
+              const h1 = Math.sin(elapsed * 91.7 + s * 13.3 + i * 7.1) * 0.5;
+              const h2 = Math.cos(elapsed * 67.3 + s * 19.1 + i * 3.7) * 0.5;
+              sp.active = true;
+              sp.x = faceX + h1 * 0.26;
+              sp.y = 1.18 + h2 * 0.3;
+              sp.z = faceZ + h2 * 0.26;
+              const sideX = -bv.fwdZ;
+              const sideZ = bv.fwdX;
+              const outSpd = 2.0 + Math.abs(h1) * 3.8;
+              sp.vx = bv.fwdX * outSpd + sideX * h2 * 3.8;
+              sp.vy = 1.4 + Math.abs(h2) * 3.4;
+              sp.vz = bv.fwdZ * outSpd + sideZ * h1 * 3.8;
+              sp.maxLife = 0.38 + Math.abs(h1) * 0.38;
+              sp.life = sp.maxLife;
+              spawned++;
+            }
+          }
+        }
+
+        if (bv.burstTimer > 0) {
+          bv.burstTimer = Math.max(0, bv.burstTimer - dt);
+        }
+        const idleCrackle = Math.sin(elapsed * 26 + i * 5) > 0.55 && Math.cos(elapsed * 59 + i * 2) > -0.15;
+        const arcOn = bv.burstTimer > 0 || idleCrackle;
+
+        bv.arcCore.visible = arcOn;
+        if (arcOn) {
+          bv.arcCore.scale.setScalar(bv.burstTimer > 0 ? 1.0 + Math.sin(elapsed * 95) * 0.45 : 0.62);
+          bv.arcCore.rotation.set(elapsed * 18, elapsed * 24, 0);
+        }
+
+        // Re-jitter the 3 jagged 3D lightning bolt lines across the breaker busbars
+        for (let l = 0; l < bv.arcLines.length; l++) {
+          const line = bv.arcLines[l];
+          line.visible = arcOn && (l === 0 || bv.burstTimer > 0.04);
+          if (!line.visible) continue;
+          const posAttr = line.geometry.getAttribute('position') as THREE.BufferAttribute;
+          const segs = posAttr.count;
+          const yStart = -0.22 + l * 0.14;
+          const yEnd = 0.26 - l * 0.1;
+          for (let p = 0; p < segs; p++) {
+            const t = p / (segs - 1);
+            const midMask = Math.sin(t * Math.PI);
+            const jx = Math.sin(elapsed * 118 + p * 17.3 + l * 9.1 + i * 4) * 0.22 * midMask;
+            const jy = yStart + (yEnd - yStart) * t + Math.cos(elapsed * 97 + p * 11.7 + l * 5) * 0.07 * midMask;
+            const jz = 0.04 + Math.abs(Math.sin(elapsed * 131 + p * 7.9 + l * 13)) * 0.22 * midMask;
+            posAttr.setXYZ(p, (t - 0.5) * 0.34 + jx, jy, jz);
+          }
+          posAttr.needsUpdate = true;
+        }
+
+        bv.light.intensity = bv.burstTimer > 0 ? 14 + Math.sin(elapsed * 110) * 5 : idleCrackle ? 7.2 : 1.1;
       }
+
+      // Step & render flying hot electrical sparks with gravity + concrete floor bounce
+      for (let s = 0; s < bv.sparks.length; s++) {
+        const sp = bv.sparks[s];
+        if (!sp.active) {
+          this.sparkDummy.scale.set(0, 0, 0);
+          this.sparkDummy.updateMatrix();
+          bv.sparkInst.setMatrixAt(s, this.sparkDummy.matrix);
+          continue;
+        }
+        sp.life -= dt;
+        if (sp.life <= 0) {
+          sp.active = false;
+          this.sparkDummy.scale.set(0, 0, 0);
+          this.sparkDummy.updateMatrix();
+          bv.sparkInst.setMatrixAt(s, this.sparkDummy.matrix);
+          continue;
+        }
+        sp.vy -= 13.5 * dt;
+        sp.x += sp.vx * dt;
+        sp.y += sp.vy * dt;
+        sp.z += sp.vz * dt;
+        if (sp.y < 0.04) {
+          sp.y = 0.04;
+          sp.vy = Math.abs(sp.vy) * 0.48;
+          sp.vx *= 0.72;
+          sp.vz *= 0.72;
+        }
+        const frac = sp.life / sp.maxLife;
+        this.sparkDummy.position.set(sp.x, sp.y, sp.z);
+        this.sparkLook.set(sp.x + sp.vx, sp.y + sp.vy, sp.z + sp.vz);
+        this.sparkDummy.lookAt(this.sparkLook);
+        this.sparkDummy.scale.set(frac, frac, Math.max(0.35, Math.hypot(sp.vx, sp.vy, sp.vz) * 0.22) * frac);
+        this.sparkDummy.updateMatrix();
+        bv.sparkInst.setMatrixAt(s, this.sparkDummy.matrix);
+      }
+      bv.sparkInst.instanceMatrix.needsUpdate = true;
     }
 
     // Sliding Steel Exit Airlock — leaves smoothly part open as you approach!

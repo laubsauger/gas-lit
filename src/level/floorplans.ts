@@ -4,7 +4,7 @@ export const FLOORPLANS: readonly FloorplanDef[] = [
   {
     id: 'sector-01-garage',
     name: 'SECTOR 01: LEAKY GARAGE',
-    subtitle: 'Sniff doors before opening. Vent the fumes.',
+    subtitle: 'Watch the Gas Meter. Probe doorways before entering.',
     width: 24,
     depth: 16,
     timeLimitSec: 80,

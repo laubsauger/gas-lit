@@ -185,6 +185,8 @@ export interface HudSnapshot {
   flameShielded: boolean;
   lelPercent: number;
   windStress: number;
+  probing: boolean;
+  chokingRatio: number;
   scanReadyRatio: number;
   scanActive: boolean;
   ghostMode: boolean;

@@ -36,11 +36,17 @@ export class WorkerCharacter {
   handWorldZ = 0;
   handVx = 0;
   handVz = 0;
+  probeWorldX = 0;
+  probeWorldZ = 0;
+  probing = false;
 
   private readonly bodyPivot = new THREE.Group();
   private readonly headGroup = new THREE.Group();
   private readonly flameArmPivot = new THREE.Group();
   private readonly freeArmPivot = new THREE.Group();
+  private readonly probeGroup = new THREE.Group();
+  private readonly probeLedMat: MeshStandardNodeMaterial;
+  private readonly probeRing: THREE.Mesh;
   private readonly panicBadge: THREE.Mesh;
   private readonly suitMat: MeshStandardNodeMaterial;
   private readonly ghostableMats: THREE.MeshStandardMaterial[] = [];
@@ -126,6 +132,52 @@ export class WorkerCharacter {
     const lGlove = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.088, 10, 8)), gloveMat);
     lGlove.position.set(0, 0, 0.37);
     this.freeArmPivot.add(lGlove);
+
+    // Handheld Industrial LEL Gas Probe Wand (extends forward when holding Space!)
+    const handleMat = this.trackMat(new MeshStandardNodeMaterial({ color: 0xf4b91a, roughness: 0.42, metalness: 0.15 }));
+    const rodMat = this.trackMat(new MeshStandardNodeMaterial({ color: 0x3b4252, roughness: 0.38, metalness: 0.78 }));
+    this.probeLedMat = this.trackMat(
+      new MeshStandardNodeMaterial({
+        color: 0x22c55e,
+        emissive: 0x22c55e,
+        emissiveIntensity: 2.2,
+        roughness: 0.2,
+      }),
+    );
+
+    const probeBody = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.11, 0.08, 0.22)), handleMat);
+    probeBody.position.set(0, 0.02, 0.1);
+    this.probeGroup.add(probeBody);
+
+    const probeRod = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.016, 0.02, 0.78, 8)), rodMat);
+    probeRod.rotation.x = Math.PI * 0.5;
+    probeRod.position.set(0, 0.02, 0.56);
+    this.probeGroup.add(probeRod);
+
+    const probeTip = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.048, 10, 8)), this.probeLedMat);
+    probeTip.position.set(0, 0.02, 0.96);
+    this.probeGroup.add(probeTip);
+
+    // Subtle tiny diegetic intake halo right around the probe tip while actively sampling
+    const ringMat = this.trackMat(
+      new MeshStandardNodeMaterial({
+        color: 0xffe4a0,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 1.8,
+        transparent: true,
+        opacity: 0.65,
+        depthWrite: false,
+      }),
+    );
+    this.probeRing = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.11, 0.012, 8, 20)), ringMat);
+    this.probeRing.rotation.x = Math.PI * 0.5;
+    this.probeRing.position.set(0, 0.02, 0.96);
+    this.probeRing.visible = false;
+    this.probeGroup.add(this.probeRing);
+
+    this.probeGroup.position.set(0, 0, 0.37);
+    this.probeGroup.visible = false;
+    this.freeArmPivot.add(this.probeGroup);
   }
 
   /** Attaches the sculpted beveled Blender 5.1.2 worker.glb body & head mesh! */
@@ -166,6 +218,10 @@ export class WorkerCharacter {
     this.handWorldZ = z;
     this.handVx = 0;
     this.handVz = 0;
+    this.probeWorldX = x;
+    this.probeWorldZ = z;
+    this.probing = false;
+    this.probeGroup.visible = false;
 
     this.group.visible = true;
     this.bodyPivot.scale.set(1, 1, 1);
@@ -234,6 +290,7 @@ export class WorkerCharacter {
     walls: readonly WallRect[],
     doors: readonly DoorColliderSegment[],
     fluid: FluidSolver,
+    probing = false,
   ): { flameResult: FlameUpdateResult; speed: number; handSpeed: number } {
     const accel = this.ghostMode ? 24 : 34;
     const maxSpeed = this.ghostMode ? 6.8 : creeping ? 2.1 : 5.2;
@@ -334,7 +391,52 @@ export class WorkerCharacter {
       this.slapAnim = Math.max(0, this.slapAnim - dt * 5.2);
     }
     const slapRot = Math.sin(this.slapAnim * Math.PI) * 1.15;
-    this.freeArmPivot.rotation.set(-0.18 - slapRot * 0.35, -flailSwing * 1.3 + slapRot, -0.2);
+
+    // Physical Handheld Gas Probe Wand (hold Space to extend up to 1.85m forward, wall-clamped!)
+    this.probing = probing && this.alive && !this.ghostMode;
+    const maxProbeReach = 1.85;
+    const probeFrac = this.probing
+      ? raycastWorldSegment(
+          this.x,
+          this.z,
+          this.x + fwdX * maxProbeReach,
+          this.z + fwdZ * maxProbeReach,
+          walls,
+          doors,
+          0.14,
+        )
+      : 0;
+    const clampedProbeDist = this.probing ? Math.max(0.42, maxProbeReach * probeFrac) : 0.45;
+    this.probeWorldX = this.x + fwdX * clampedProbeDist;
+    this.probeWorldZ = this.z + fwdZ * clampedProbeDist;
+
+    this.probeGroup.visible = this.probing;
+    this.probeRing.visible = this.probing;
+    if (this.probing) {
+      const probeStretch = THREE.MathUtils.clamp((clampedProbeDist - 0.35) / 1.35, 0.35, 1.2);
+      this.freeArmPivot.position.set(-0.26, 0.74, 0.18);
+      this.freeArmPivot.rotation.set(-0.04, 0.14, 0);
+      this.probeGroup.scale.set(1, 1, probeStretch);
+      const sampled = fluid.probe(this.probeWorldX, this.probeWorldZ);
+      const pulse = 0.65 + Math.sin(elapsed * (sampled.lelRatio > 0.5 ? 28 : 10)) * 0.35;
+      if (sampled.lelRatio >= 0.65) {
+        this.probeLedMat.color.setHex(0xff2233);
+        this.probeLedMat.emissive.setHex(0xff1122);
+        this.probeLedMat.emissiveIntensity = 4.2 * pulse;
+      } else if (sampled.lelRatio >= 0.16) {
+        this.probeLedMat.color.setHex(0xf59e0b);
+        this.probeLedMat.emissive.setHex(0xf59e0b);
+        this.probeLedMat.emissiveIntensity = 3.0 * pulse;
+      } else {
+        this.probeLedMat.color.setHex(0x22c55e);
+        this.probeLedMat.emissive.setHex(0x22c55e);
+        this.probeLedMat.emissiveIntensity = 2.1;
+      }
+      this.probeRing.scale.setScalar(0.85 + Math.sin(elapsed * 12) * 0.2);
+    } else {
+      this.freeArmPivot.position.set(-0.32, 0.74, 0.04);
+      this.freeArmPivot.rotation.set(-0.18 - slapRot * 0.35, -flailSwing * 1.3 + slapRot, -0.2);
+    }
 
     this.syncTransform();
     this.group.updateMatrixWorld(true);

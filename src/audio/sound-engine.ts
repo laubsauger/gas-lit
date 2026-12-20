@@ -98,16 +98,16 @@ export class SoundEngine {
     this.hissFilter.frequency.setTargetAtTime(1900 + clampedLel * 2400, now, 0.08);
     this.roomHumGain.gain.setTargetAtTime(playing ? 0.045 : 0.015, now, 0.12);
 
-    // LEL Sniffer Geiger clicks ramp up frantically as fuel approaches ignition!
-    if (playing && clampedLel > 0.36) {
+    // Sensitive close-range industrial LEL Gas Meter Geiger clicks (start ticking at 14% LEL!)
+    if (playing && clampedLel > 0.14) {
       this.geigerTimer -= dt;
       if (this.geigerTimer <= 0) {
         this.playGeigerClick(clampedLel, rng);
-        const rate = 2.2 + Math.pow(Math.min(1.2, clampedLel), 2) * 14;
+        const rate = 1.8 + Math.pow(Math.min(1.25, clampedLel), 1.85) * 16;
         this.geigerTimer = 1 / rate;
       }
     } else {
-      this.geigerTimer = 0.05;
+      this.geigerTimer = 0.06;
     }
   }
 
@@ -163,21 +163,47 @@ export class SoundEngine {
     src.stop(now + 0.25);
   }
 
-  playSniffScan(): void {
+  playProbeClick(active: boolean): void {
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(380, now);
-    osc.frequency.exponentialRampToValueAtTime(980, now + 0.18);
-    osc.frequency.exponentialRampToValueAtTime(520, now + 0.45);
-    g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.18, now + 0.04);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(active ? 680 : 420, now);
+    osc.frequency.exponentialRampToValueAtTime(active ? 1120 : 260, now + 0.045);
+    g.gain.setValueAtTime(0.12, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
     osc.connect(g).connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 0.5);
+    osc.stop(now + 0.06);
+  }
+
+  playElectricCrackle(rng: SeededRng, gainScale = 1): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime(4200 * rng.range(0.75, 1.35), now);
+    hp.Q.value = 3.2;
+    const g = this.ctx.createGain();
+    const vol = Math.min(0.22, 0.14 * gainScale);
+    g.gain.setValueAtTime(vol, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    src.connect(hp).connect(g).connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.075);
+
+    const buzz = this.ctx.createOscillator();
+    const bg = this.ctx.createGain();
+    buzz.type = 'sawtooth';
+    buzz.frequency.setValueAtTime(120 * rng.range(0.95, 1.05), now);
+    bg.gain.setValueAtTime(vol * 0.45, now);
+    bg.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    buzz.connect(bg).connect(this.masterGain);
+    buzz.start(now);
+    buzz.stop(now + 0.095);
   }
 
   playDoorSlam(rng: SeededRng): void {

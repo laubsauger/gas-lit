@@ -93,6 +93,50 @@ body,
   min-width: 240px;
 }
 
+.sector-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sector-ico {
+  width: 24px;
+  height: 24px;
+  color: var(--hazard);
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ui-ico {
+  width: 17px;
+  height: 17px;
+  display: block;
+}
+
+.timer-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.timer-ico {
+  color: var(--muted);
+  display: inline-flex;
+}
+
+.crew-pill {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--safe);
+  background: rgba(56, 242, 139, 0.12);
+  border: 1px solid rgba(56, 242, 139, 0.35);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+
 .sector-title {
   font-family: var(--font-display);
   font-size: 14px;
@@ -173,14 +217,19 @@ body,
 .icon-btn {
   pointer-events: auto;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 34px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.2);
   color: var(--text);
   border-radius: 8px;
-  padding: 7px 11px;
+  padding: 0 9px;
   font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 800;
   cursor: pointer;
   transition: transform 0.1s ease, background 0.15s ease;
 }
@@ -210,7 +259,7 @@ body,
 
 .controls-popover {
   position: fixed;
-  bottom: 72px;
+  top: 66px;
   right: 16px;
   background: var(--panel-solid);
   border: 2px solid var(--border);
@@ -262,59 +311,353 @@ body,
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
-  gap: 12px;
+  gap: 16px;
 }
 
-.matchbook-cluster {
+/* Illustrated Vintage Cardboard Matchbook + Compact Action Key Chips */
+.matchbook-deck {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  pointer-events: auto;
+}
+
+.matchbook-card {
+  background: linear-gradient(180deg, #27221d 0%, #1a1613 100%);
+  border: 2px solid #5c4b37;
+  border-radius: 10px;
+  padding: 6px 10px 0;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 224, 178, 0.14);
+  min-width: 142px;
+  overflow: hidden;
+}
+
+.matchbook-flap {
+  font-family: var(--font-display);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: #f4b91a;
+  text-align: center;
+  padding-bottom: 4px;
+  border-bottom: 1px dashed rgba(244, 185, 26, 0.25);
+}
+
+.matchbook-tray {
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 10px;
+  height: 54px;
+  padding: 8px 6px 0;
+  background: linear-gradient(180deg, rgba(8, 7, 6, 0.45), rgba(34, 26, 18, 0.2));
+}
+
+.mb-match {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+}
+
+.mb-stem {
+  width: 7px;
+  height: 32px;
+  background: linear-gradient(90deg, #b8844c, #e2b578 45%, #a8723d);
+  border-radius: 1px 1px 0 0;
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.55);
+}
+
+.mb-head {
+  width: 11px;
+  height: 13px;
+  border-radius: 50% 50% 42% 42%;
+  background: radial-gradient(circle at 35% 30%, #ff6b6b, #c9202e 65%, #780d17);
+  margin-bottom: -2px;
+  z-index: 1;
+}
+
+.mb-match.lit {
+  transform: translateY(-4px);
+}
+
+.mb-match.lit .mb-head {
+  background: radial-gradient(circle at 50% 40%, #fff7cc, #ff7b00 60%, #4a1508);
+  box-shadow: 0 0 12px #ff841a;
+}
+
+.mb-flame {
+  width: 13px;
+  height: 19px;
+  margin-bottom: -4px;
+  border-radius: 50% 50% 48% 48% / 68% 68% 32% 32%;
+  background: radial-gradient(circle at 50% 72%, #ffffff 0%, #ffe680 35%, #ff7b14 72%, rgba(255, 50, 0, 0) 100%);
+  filter: drop-shadow(0 0 8px #ff8c1a);
+  animation: hudFlameFlicker 0.22s ease-in-out infinite alternate;
+  z-index: 2;
+}
+
+.mb-stub {
+  width: 7px;
+  height: 9px;
+  background: #4e4234;
+  border-radius: 1px 1px 0 0;
+  opacity: 0.45;
+}
+
+.matchbook-striker {
+  margin: 0 -10px;
+  height: 16px;
+  background: repeating-linear-gradient(
+    90deg,
+    #52241c,
+    #52241c 3px,
+    #3d1812 3px,
+    #3d1812 6px
+  );
+  border-top: 2px solid #753428;
   display: flex;
   align-items: center;
-  gap: 14px;
+  justify-content: center;
 }
 
-.match-pips {
-  display: flex;
+.matchbook-striker span {
+  font-family: var(--font-mono);
+  font-size: 7px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: rgba(255, 214, 184, 0.72);
+}
+
+.action-chips {
+  display: grid;
+  grid-template-columns: repeat(2, auto);
   gap: 6px;
-  align-items: flex-end;
 }
 
-.match-pip {
-  width: 10px;
-  height: 28px;
+.act-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(18, 21, 28, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+
+.act-chip .act-ico {
+  width: 15px;
+  height: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.act-chip .act-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.act-chip kbd {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text);
+  padding: 1px 4px;
   border-radius: 3px;
-  background: #cfa165;
+  font-size: 9px;
+}
+
+.act-chip strong {
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.act-chip.active-warm {
+  border-color: rgba(255, 146, 52, 0.75);
+  color: #ffb866;
+  background: rgba(255, 132, 26, 0.14);
+}
+
+.act-chip.active-amber {
+  border-color: rgba(244, 185, 26, 0.9);
+  color: #fde047;
+  background: rgba(244, 185, 26, 0.2);
+  box-shadow: 0 0 12px rgba(244, 185, 26, 0.25);
+}
+
+/* Physical Analog Industrial Gas Meter (GAS-O-METER MK.IV) */
+.gas-meter-casing {
   position: relative;
-  border: 1px solid rgba(0, 0, 0, 0.45);
-  transition: opacity 0.2s ease, transform 0.15s ease;
+  pointer-events: auto;
+  width: 224px;
+  padding: 9px 11px 10px;
+  border-radius: 14px;
+  background: linear-gradient(160deg, #d8a31e 0%, #a97610 42%, #292d36 44%, #171b24 100%);
+  border: 2px solid #594419;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 240, 185, 0.45);
+  transition: box-shadow 0.15s ease, border-color 0.15s ease;
 }
 
-.match-pip::before {
-  content: '';
+.gas-meter-casing.probe-active {
+  border-color: #facc15;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.72), 0 0 18px rgba(244, 185, 26, 0.35);
+}
+
+.gas-meter-casing.alarm-active {
+  border-color: #ff2e4c;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.72), 0 0 24px rgba(255, 46, 76, 0.55);
+}
+
+.meter-screw {
   position: absolute;
-  top: -5px;
-  left: -1px;
-  width: 10px;
-  height: 10px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  background: #e63946;
+  background: radial-gradient(circle at 30% 30%, #94a3b8, #334155);
+  border: 1px solid rgba(0, 0, 0, 0.65);
+}
+.meter-screw.tl { top: 5px; left: 5px; }
+.meter-screw.tr { top: 5px; right: 5px; }
+.meter-screw.bl { bottom: 5px; left: 5px; }
+.meter-screw.br { bottom: 5px; right: 5px; }
+
+.meter-top-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 6px 5px;
 }
 
-.match-pip.lit {
-  box-shadow: 0 0 14px #ff8c1a;
-  transform: translateY(-3px);
+.meter-brand {
+  font-family: var(--font-display);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  color: #16140f;
+  text-shadow: 0 1px 0 rgba(255, 232, 164, 0.45);
 }
 
-.match-pip.lit::before {
-  background: #fff3b0;
-  box-shadow: 0 0 10px #ff7b00;
+.meter-leds {
+  display: flex;
+  align-items: center;
+  gap: 7px;
 }
 
-.match-pip.spent {
-  opacity: 0.2;
-  transform: scaleY(0.7);
+.led-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 800;
+  color: #16140f;
 }
 
-.burn-bar-wrap {
-  width: 112px;
+.led-bulb {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  border: 1px solid rgba(0, 0, 0, 0.6);
+  background: #2b2f38;
+}
+
+.led-bulb.probe.on {
+  background: #fde047;
+  box-shadow: 0 0 8px #fde047;
+}
+
+.led-bulb.alarm.on {
+  background: #ff2e4c;
+  box-shadow: 0 0 10px #ff2e4c;
+  animation: pulseFast 0.25s ease-in-out infinite alternate;
+}
+
+.meter-dial-bezel {
+  background: #0c0f15;
+  border: 2px solid #303746;
+  border-radius: 10px;
+  padding: 5px 6px 6px;
+  box-shadow: inset 0 4px 12px rgba(0, 0, 0, 0.85);
+}
+
+.meter-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.dial-readout-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: #07090d;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.dial-status-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dial-ico {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+.dial-status-badge.clear {
+  background: rgba(34, 197, 94, 0.16);
+  color: #4ade80;
+}
+
+.dial-status-badge.fumes {
+  background: rgba(244, 185, 26, 0.2);
+  color: #fbbf24;
+}
+
+.dial-status-badge.danger {
+  background: rgba(255, 46, 76, 0.26);
+  color: #ff4761;
+  animation: pulseFast 0.3s ease-in-out infinite alternate;
+}
+
+.dial-status-badge.choke {
+  background: rgba(132, 204, 22, 0.25);
+  color: #a3e635;
+  animation: pulseFast 0.35s ease-in-out infinite alternate;
+}
+
+.dial-digital {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #4ade80;
+  font-variant-numeric: tabular-nums;
+}
+
+.dial-digital.warn {
+  color: #fbbf24;
+}
+
+.dial-digital.critical {
+  color: #ff3b4e;
+  text-shadow: 0 0 8px rgba(255, 46, 76, 0.65);
+}
+
+@keyframes hudFlameFlicker {
+  from { transform: scale(0.92, 0.94) rotate(-3deg); }
+  to { transform: scale(1.06, 1.1) rotate(3deg); }
 }
 
 .controls-strip {

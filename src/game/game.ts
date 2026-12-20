@@ -9,7 +9,6 @@ import type {
   GamePhase,
   HudSnapshot,
   RendererDiagnostics,
-  RoomZoneDef,
 } from '../core/types';
 import { ModelLibrary } from '../assets/model-library';
 import { SoundEngine } from '../audio/sound-engine';
@@ -101,8 +100,6 @@ export class TinderGame {
   private timerSec = 75;
   private matchesLeft = 3;
   private matchesMax = 4;
-  private scanCooldown = 0;
-  private readonly scanCooldownMax = 3.2;
   private statusBanner = '';
   private statusBannerTimer = 0;
   private impactFlashVal = 0;
@@ -119,6 +116,7 @@ export class TinderGame {
   private lastLelPercent = 0;
   private smoothLelPercent = 0;
   private lastWindStress = 0;
+  private wasProbing = false;
   private chokeTimer = 0;
   private lastInteractionHint = '';
   private nearestInteractPos: { x: number; z: number } | null = null;
@@ -292,7 +290,7 @@ export class TinderGame {
     this.timerSec = this.currentPlan.timeLimitSec;
     this.matchesMax = this.currentPlan.matchesStart;
     this.matchesLeft = this.matchesMax - 1; // 1st match already lit in hand!
-    this.scanCooldown = 0;
+    this.wasProbing = false;
     this.killcamTimer = 0;
     this.smokeAlarmTimer = 0;
     this.lastLelPercent = 0;
@@ -358,8 +356,6 @@ export class TinderGame {
       if (this.statusBannerTimer <= 0) this.statusBanner = '';
     }
 
-    this.scanCooldown = Math.max(0, this.scanCooldown - dt);
-
     // Escalate leak pressure smoothly as the round clock counts down
     const timeFrac = 1 - Math.max(0, this.timerSec / this.currentPlan.timeLimitSec);
     const modeScale = this.mode === 'party' ? 1.18 : 1.0;
@@ -379,20 +375,11 @@ export class TinderGame {
         );
       }
 
-      // Trigger Room-Confined Local Sniff Scan (strictly clipped to current room + ~5.2m vicinity!)
-      if (snap.scanPressed && this.scanCooldown <= 0 && (this.player.alive || this.player.ghostMode)) {
-        this.scanCooldown = this.scanCooldownMax;
-        const room = this.findRoomAt(this.player.x, this.player.z);
-        this.gasVis.triggerScanPulse(this.player.x, this.player.z, room);
-        this.sound.playSniffScan();
-        const peakLocalLel = this.sampleLocalVicinityPeakLel(this.player.x, this.player.z, room);
-        if (peakLocalLel >= 0.45) {
-          this.showBanner(`SNIFF: EXPLOSIVE VAPOR NEARBY (${Math.round(peakLocalLel * 100)}% LEL)!`, 1.6);
-        } else if (peakLocalLel >= 0.18) {
-          this.showBanner('SNIFF: FAINT GASOLINE FUMES IN VICINITY', 1.4);
-        } else {
-          this.showBanner('SNIFF: LOCAL AIR CLEAR', 1.2);
-        }
+      // Physical Handheld Gas Probe (hold Space to extend wand forward and sample ahead!)
+      const isProbing = snap.probeDown && this.player.alive && !this.player.ghostMode;
+      if (isProbing !== this.wasProbing) {
+        this.wasProbing = isProbing;
+        this.sound.playProbeClick(isProbing);
       }
 
       // E = Tactical Strike OR Snuff Match (snuff to sneak safely through scanned gas in the dark!)
@@ -476,7 +463,7 @@ export class TinderGame {
       const isoMoveX = snap.moveX * cIso + snap.moveZ * sIso;
       const isoMoveZ = -snap.moveX * sIso + snap.moveZ * cIso;
 
-      // Update player character & bidirectional flame
+      // Update player character, directional gas probe & bidirectional flame
       if (this.player.alive || this.player.ghostMode) {
         const { flameResult, speed } = this.player.update(
           dt,
@@ -490,12 +477,40 @@ export class TinderGame {
           this.currentPlan.walls,
           this.hazards.doorColliders,
           this.fluid,
+          snap.probeDown,
         );
 
         const noseProbe = this.fluid.probe(this.player.x, this.player.z);
-        const peakLel = Math.max(noseProbe.lelRatio, flameResult.lelRatio);
-        this.lastLelPercent = peakLel * 100;
-        this.smoothLelPercent += (this.lastLelPercent - this.smoothLelPercent) * Math.min(1, dt * 10);
+        // Physical Gas Meter reads tight ~1.35m proximity OR the extended handheld Probe Wand tip!
+        let meterLel = Math.max(noseProbe.lelRatio, flameResult.lelRatio);
+        if (this.player.probing) {
+          const tipProbe = this.fluid.probe(this.player.probeWorldX, this.player.probeWorldZ);
+          meterLel = Math.max(meterLel * 0.45, tipProbe.lelRatio);
+          // Sample 4 tight points around the probe intake (0.55m) for responsive directional feel
+          for (let k = 0; k < 4; k++) {
+            const a = (k / 4) * Math.PI * 2;
+            const sx = this.player.probeWorldX + Math.cos(a) * 0.55;
+            const sz = this.player.probeWorldZ + Math.sin(a) * 0.55;
+            if (this.fluid.isWorldPointVisible(sx, sz)) {
+              meterLel = Math.max(meterLel, this.fluid.probe(sx, sz).lelRatio * 0.92);
+            }
+          }
+        } else {
+          // Sensitive close-vicinity industrial gas sensor (~1.35m around player, strictly line-of-sight)
+          for (let k = 0; k < 6; k++) {
+            const a = (k / 6) * Math.PI * 2;
+            const sx = this.player.x + Math.cos(a) * 1.35;
+            const sz = this.player.z + Math.sin(a) * 1.35;
+            if (
+              this.fluid.isWorldPointVisible(sx, sz) &&
+              hasLineOfSight(this.player.x, this.player.z, sx, sz, this.currentPlan.walls, this.hazards.doorColliders)
+            ) {
+              meterLel = Math.max(meterLel, this.fluid.probe(sx, sz).lelRatio * 0.85);
+            }
+          }
+        }
+        this.lastLelPercent = meterLel * 100;
+        this.smoothLelPercent += (this.lastLelPercent - this.smoothLelPercent) * Math.min(1, dt * 14);
         this.lastWindStress = flameResult.windStress;
         const nearest = this.hazards.getNearestInteractable(this.player.x, this.player.z, this.currentPlan.walls);
         this.lastInteractionHint = nearest?.hint ?? '';
@@ -607,7 +622,16 @@ export class TinderGame {
         this.showBanner('PROPANE CANISTER ROCKETING!!', 1.8);
       }
       if (hazardEvents.breakerSparked) {
-        this.sound.playElectricZap(this.rng);
+        // Play crackling electrical arc SFX attenuated by distance to nearest visible sparking breaker
+        let bestGain = 0;
+        for (const br of this.hazards.breakers) {
+          if (!br.sparking || !this.fluid.isWorldPointVisible(br.def.x, br.def.z)) continue;
+          const d = Math.hypot(this.player.x - br.def.x, this.player.z - br.def.z);
+          bestGain = Math.max(bestGain, THREE.MathUtils.clamp(1.2 - d / 11, 0, 1));
+        }
+        if (bestGain > 0.08) {
+          this.sound.playElectricCrackle(this.rng, bestGain);
+        }
       }
     }
 
@@ -765,54 +789,6 @@ export class TinderGame {
     }
   }
 
-  private findRoomAt(wx: number, wz: number): RoomZoneDef | null {
-    for (const r of this.currentPlan.rooms) {
-      if (
-        wx >= r.x - r.w * 0.5 &&
-        wx <= r.x + r.w * 0.5 &&
-        wz >= r.z - r.d * 0.5 &&
-        wz <= r.z + r.d * 0.5
-      ) {
-        return r;
-      }
-    }
-    // Fallback if standing right on a doorway threshold: pick closest room center
-    let best: RoomZoneDef | null = null;
-    let bestDist = Infinity;
-    for (const r of this.currentPlan.rooms) {
-      const d = Math.hypot(wx - r.x, wz - r.z);
-      if (d < bestDist) {
-        bestDist = d;
-        best = r;
-      }
-    }
-    return best;
-  }
-
-  private sampleLocalVicinityPeakLel(wx: number, wz: number, room: RoomZoneDef | null): number {
-    const radius = 5.0;
-    let peak = this.fluid.probe(wx, wz).lelRatio;
-    const minX = room ? room.x - room.w * 0.5 : -Infinity;
-    const maxX = room ? room.x + room.w * 0.5 : Infinity;
-    const minZ = room ? room.z - room.d * 0.5 : -Infinity;
-    const maxZ = room ? room.z + room.d * 0.5 : Infinity;
-
-    for (let ring = 1; ring <= 3; ring++) {
-      const r = (ring / 3) * radius;
-      const samples = ring * 6;
-      for (let i = 0; i < samples; i++) {
-        const a = (i / samples) * Math.PI * 2;
-        const px = wx + Math.cos(a) * r;
-        const pz = wz + Math.sin(a) * r;
-        if (px < minX || px > maxX || pz < minZ || pz > maxZ) continue;
-        if (!this.fluid.isWorldPointVisible(px, pz)) continue;
-        const lel = this.fluid.probe(px, pz).lelRatio;
-        if (lel > peak) peak = lel;
-      }
-    }
-    return peak;
-  }
-
   private triggerComicFlash(): void {
     this.impactFlashVal = 1.0;
     if (this.flashOverlay) {
@@ -894,8 +870,10 @@ export class TinderGame {
       flameShielded: this.player.flame.shielded,
       lelPercent: this.smoothLelPercent,
       windStress: this.lastWindStress,
-      scanReadyRatio: 1 - this.scanCooldown / this.scanCooldownMax,
-      scanActive: this.scanCooldown > this.scanCooldownMax - 1.5,
+      probing: this.player.probing,
+      chokingRatio: THREE.MathUtils.clamp(this.chokeTimer / 3.2, 0, 1),
+      scanReadyRatio: 1,
+      scanActive: this.player.probing,
       ghostMode: this.player.ghostMode,
       survivorsAlive,
       totalCrew: this.mode === 'party' ? 1 + this.bots.length : 1,
@@ -939,7 +917,7 @@ export class TinderGame {
         this.loop.setPaused(paused);
       },
       triggerScan: () => {
-        this.gasVis.triggerScanPulse(this.player.x, this.player.z, this.findRoomAt(this.player.x, this.player.z));
+        this.player.probing = true;
       },
       triggerExplosion: () => {
         this.fluid.injectBlast(
@@ -962,7 +940,6 @@ export class TinderGame {
           this.player.x = -5.6;
           this.player.z = 3.2;
           this.cameraRig.snapTo(this.player.x, this.player.z);
-          this.gasVis.triggerScanPulse(this.player.x, this.player.z, this.findRoomAt(this.player.x, this.player.z));
           for (let i = 0; i < 15; i++) this.stepSim(1 / 60, i / 60);
         } else if (state === 'explosion') {
           this.mode = 'party';

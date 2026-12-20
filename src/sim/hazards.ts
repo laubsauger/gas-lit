@@ -668,7 +668,7 @@ export class HazardSystem {
       if (!b.sparking) continue;
       b.sparkTimer -= dt;
       if (b.sparkTimer <= 0) {
-        b.sparkTimer = rng.range(0.55, 1.45);
+        b.sparkTimer = rng.range(0.42, 0.92);
         b.justSparked = true;
         events.breakerSparked = true;
         const probe = fluid.probe(b.def.x, b.def.z);

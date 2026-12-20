@@ -15,6 +15,7 @@ export interface InputSnapshot {
   rightDown: boolean;
   rightReleased: boolean;
   creeping: boolean;
+  probeDown: boolean;
   scanPressed: boolean;
   strikePressed: boolean;
   tossPressed: boolean;
@@ -189,6 +190,7 @@ export class InputController {
       rightDown: this.rightDown,
       rightReleased: this.rightReleased,
       creeping: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
+      probeDown: this.keys.has('Space'),
       scanPressed: this.scanPressed,
       strikePressed: this.strikePressed,
       tossPressed: this.tossPressed,
