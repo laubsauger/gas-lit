@@ -84,6 +84,21 @@ export class WorkerCharacter {
 
     this.group.add(this.bodyPivot);
 
+    // Soft grounded foot contact shadow so character sits firmly on the concrete tiles
+    const shadowMat = this.trackMat(
+      new MeshStandardNodeMaterial({
+        color: 0x000000,
+        transparent: true,
+        opacity: 0.65,
+        roughness: 1.0,
+        depthWrite: false,
+      }),
+    );
+    const footShadow = new THREE.Mesh(this.trackGeo(new THREE.CircleGeometry(0.46, 16)), shadowMat);
+    footShadow.rotation.x = -Math.PI * 0.5;
+    footShadow.position.y = 0.017;
+    this.group.add(footShadow);
+
     // Animated striding boots
     const bootGeo = this.trackGeo(new THREE.BoxGeometry(0.16, 0.16, 0.28));
     this.leftBoot = new THREE.Mesh(bootGeo, bootMat);

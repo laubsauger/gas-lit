@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
 import type { FloorplanDef } from '../core/types';
+import type { FluidSolver } from '../sim/fluid-solver';
 import type { HazardSystem } from '../sim/hazards';
 import type { MaterialLibrary } from './materials';
 
@@ -46,6 +47,7 @@ export class WorldBuilder {
   private propaneVisuals: PropaneVisual[] = [];
   private exitBeaconGroup: THREE.Group | null = null;
   private exitLight: THREE.PointLight | null = null;
+  private exitWorldPos = { x: 0, z: 0 };
   private interactRing: THREE.Mesh | null = null;
   private ownedMaterials: THREE.Material[] = [];
   private ownedGeometries: THREE.BufferGeometry[] = [];
@@ -65,8 +67,73 @@ export class WorldBuilder {
     return m;
   }
 
+  private addContactShadow(x: number, z: number, radiusX: number, radiusZ = radiusX): void {
+    const geo = this.trackGeo(new THREE.PlaneGeometry(radiusX * 2, radiusZ * 2));
+    const mesh = new THREE.Mesh(geo, this.mats.contactShadow);
+    mesh.rotation.x = -Math.PI * 0.5;
+    mesh.position.set(x, 0.011, z);
+    this.levelGroup.add(mesh);
+  }
+
+  /**
+   * Routes a neat 90-degree orthogonal L-shaped floor conduit or brass pipe with rounded
+   * elbow joint & mounting clamps — NEVER cutting diagonally across the middle of a room!
+   */
+  private addOrthogonalRun(
+    x0: number,
+    z0: number,
+    x1: number,
+    z1: number,
+    mat: THREE.Material,
+    radius: number,
+    y: number,
+    preferZFirst: boolean,
+  ): void {
+    const cornerX = preferZFirst ? x0 : x1;
+    const cornerZ = preferZFirst ? z1 : z0;
+
+    const addSeg = (ax: number, az: number, bx: number, bz: number) => {
+      const dx = bx - ax;
+      const dz = bz - az;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.08) return;
+      const seg = new THREE.Mesh(
+        this.trackGeo(new THREE.CylinderGeometry(radius, radius, len, 8)),
+        mat,
+      );
+      seg.position.set((ax + bx) * 0.5, y, (az + bz) * 0.5);
+      seg.rotation.x = Math.PI * 0.5;
+      seg.rotation.z = -Math.atan2(dx, dz);
+      seg.castShadow = true;
+      seg.receiveShadow = true;
+      this.levelGroup.add(seg);
+
+      // Industrial saddle clamps spaced along the run
+      const clamps = Math.max(1, Math.floor(len / 1.4));
+      for (let c = 1; c <= clamps; c++) {
+        const t = c / (clamps + 1);
+        const clamp = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(radius * 3.1, radius * 2.2, 0.08)),
+          this.mats.darkMetal,
+        );
+        clamp.position.set(ax + dx * t, y, az + dz * t);
+        clamp.rotation.y = Math.atan2(dx, dz);
+        this.levelGroup.add(clamp);
+      }
+    };
+
+    addSeg(x0, z0, cornerX, cornerZ);
+    addSeg(cornerX, cornerZ, x1, z1);
+
+    // Rounded 90-degree elbow joint
+    const elbow = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(radius * 1.25, 10, 8)), this.mats.darkMetal);
+    elbow.position.set(cornerX, y, cornerZ);
+    this.levelGroup.add(elbow);
+  }
+
   buildFloorplan(plan: FloorplanDef, hazards: HazardSystem): void {
     this.clearLevel();
+    this.exitWorldPos = { x: plan.exit.x, z: plan.exit.z };
 
     // 1. Concrete floor slab + exterior rim
     const floorGeo = this.trackGeo(new THREE.PlaneGeometry(plan.width, plan.depth));
@@ -92,16 +159,19 @@ export class WorldBuilder {
       body.receiveShadow = true;
       this.levelGroup.add(body);
 
-      // Cutaway top rim
-      const capGeo = this.trackGeo(new THREE.BoxGeometry(w.w + 0.04, 0.08, w.d + 0.04));
+      // Cutaway top rim (casts shadow so walls are 100% light-tight and never see-through!)
+      const capGeo = this.trackGeo(new THREE.BoxGeometry(w.w + 0.06, 0.1, w.d + 0.06));
       const cap = new THREE.Mesh(capGeo, this.mats.wallTop);
-      cap.position.set(w.x, h + 0.04, w.z);
+      cap.position.set(w.x, h + 0.05, w.z);
+      cap.castShadow = true;
+      cap.receiveShadow = true;
       this.levelGroup.add(cap);
 
-      // Baseboard trim
-      const trimGeo = this.trackGeo(new THREE.BoxGeometry(w.w + 0.08, 0.16, w.d + 0.08));
+      // Baseboard trim + soft floor AO skirt along wall base
+      const trimGeo = this.trackGeo(new THREE.BoxGeometry(w.w + 0.1, 0.18, w.d + 0.1));
       const trim = new THREE.Mesh(trimGeo, this.mats.wallTrim);
-      trim.position.set(w.x, 0.08, w.z);
+      trim.position.set(w.x, 0.09, w.z);
+      trim.castShadow = true;
       trim.receiveShadow = true;
       this.levelGroup.add(trim);
     }
@@ -116,32 +186,46 @@ export class WorldBuilder {
       this.levelGroup.add(puddle);
     }
 
-    // 4. Articulated steel doors with hazard stripes & push bar
+    // 4. Authored reinforced steel doors (ribbed panel, porthole frame, push bar, bolted hinges)
     for (const d of hazards.doors) {
       const pivot = new THREE.Group();
       pivot.position.set(d.def.hingeX, 0, d.def.hingeZ);
 
-      const panelGeo = this.trackGeo(new THREE.BoxGeometry(d.def.width, 2.05, 0.22));
+      const panelGeo = this.trackGeo(new THREE.BoxGeometry(d.def.width, 2.25, 0.24));
       const panel = new THREE.Mesh(panelGeo, this.mats.doorSteel);
-      panel.position.set(d.def.width * 0.5, 1.03, 0);
+      panel.position.set(d.def.width * 0.5, 1.13, 0);
       panel.castShadow = true;
       panel.receiveShadow = true;
       pivot.add(panel);
 
-      const stripeGeo = this.trackGeo(new THREE.BoxGeometry(d.def.width - 0.14, 0.34, 0.24));
+      // Vertical reinforcement steel stiles
+      const stileGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 2.26, 0.28));
+      for (const sx of [-d.def.width * 0.46, d.def.width * 0.46]) {
+        const stile = new THREE.Mesh(stileGeo, this.mats.darkMetal);
+        stile.position.set(sx, 0, 0);
+        panel.add(stile);
+      }
+
+      const stripeGeo = this.trackGeo(new THREE.BoxGeometry(d.def.width - 0.24, 0.34, 0.27));
       const stripe = new THREE.Mesh(stripeGeo, this.mats.hazardStripe);
-      stripe.position.set(0, -0.35, 0);
+      stripe.position.set(0, -0.45, 0);
       panel.add(stripe);
 
-      const barGeo = this.trackGeo(new THREE.BoxGeometry(d.def.width * 0.72, 0.09, 0.3));
+      // Reinforced porthole window frame near upper center
+      const portRing = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.24, 0.05, 8, 16)), this.mats.darkMetal);
+      portRing.position.set(0.15, 0.46, 0.12);
+      panel.add(portRing);
+
+      const barGeo = this.trackGeo(new THREE.BoxGeometry(d.def.width * 0.68, 0.09, 0.34));
       const bar = new THREE.Mesh(barGeo, this.mats.valveRed);
-      bar.position.set(0, 0.05, 0);
+      bar.position.set(0, 0.02, 0);
       panel.add(bar);
 
-      // Hinge post
-      const postGeo = this.trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 2.2, 10));
+      // Heavy hinge post + knuckles
+      const postGeo = this.trackGeo(new THREE.CylinderGeometry(0.16, 0.16, 2.35, 12));
       const post = new THREE.Mesh(postGeo, this.mats.darkMetal);
-      post.position.set(d.def.hingeX, 1.1, d.def.hingeZ);
+      post.position.set(d.def.hingeX, 1.18, d.def.hingeZ);
+      post.castShadow = true;
       this.levelGroup.add(post);
 
       this.levelGroup.add(pivot);
@@ -155,10 +239,20 @@ export class WorldBuilder {
       const yaw = Math.atan2(f.def.dirX, f.def.dirZ);
       fanGroup.rotation.y = yaw;
 
-      const ringGeo = this.trackGeo(new THREE.TorusGeometry(0.68, 0.11, 10, 20));
+      const ringGeo = this.trackGeo(new THREE.TorusGeometry(0.72, 0.13, 12, 24));
       const ring = new THREE.Mesh(ringGeo, this.mats.darkMetal);
       ring.castShadow = true;
       fanGroup.add(ring);
+
+      // Protective steel wire safety grille cross-bars across fan front
+      const grilleGeo = this.trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 1.38, 6));
+      const g1 = new THREE.Mesh(grilleGeo, this.mats.darkMetal);
+      g1.position.z = 0.14;
+      fanGroup.add(g1);
+      const g2 = new THREE.Mesh(grilleGeo, this.mats.darkMetal);
+      g2.rotation.z = Math.PI * 0.5;
+      g2.position.z = 0.14;
+      fanGroup.add(g2);
 
       const blades = new THREE.Group();
       const bladeGeo = this.trackGeo(new THREE.BoxGeometry(0.24, 1.12, 0.06));
@@ -214,24 +308,19 @@ export class WorldBuilder {
       swLed.position.y = 1.18;
       swGroup.add(swLed);
       this.levelGroup.add(swGroup);
+      this.addContactShadow(f.def.switchX, f.def.switchZ, 0.52);
 
-      // Sleek dark armored floor conduit linking switch to fan (no loud red stripe across the floor!)
-      const cdx = f.def.x - f.def.switchX;
-      const cdz = f.def.z - f.def.switchZ;
-      const cLen = Math.hypot(cdx, cdz);
+      // Neatly routed 90-degree orthogonal armored conduit (hugs wall edges, zero diagonal clutter!)
       const cableMat = this.trackMat(
         new MeshStandardNodeMaterial({
           color: 0x262b34,
           emissive: 0x164a32,
-          emissiveIntensity: 0.2,
-          roughness: 0.5,
-          metalness: 0.55,
+          emissiveIntensity: 0.0,
+          roughness: 0.45,
+          metalness: 0.65,
         }),
       );
-      const cable = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.11, 0.035, cLen)), cableMat);
-      cable.position.set((f.def.x + f.def.switchX) * 0.5, 0.02, (f.def.z + f.def.switchZ) * 0.5);
-      cable.rotation.y = Math.atan2(cdx, cdz);
-      this.levelGroup.add(cable);
+      this.addOrthogonalRun(f.def.switchX, f.def.switchZ, f.def.x, f.def.z, cableMat, 0.045, 0.045, true);
 
       this.fanVisuals.push({ blades, ledMat, switchLedMat, cableMat });
     }
@@ -284,18 +373,10 @@ export class WorldBuilder {
       hissRing.position.set(l.def.x + l.def.dirX * 0.35, 0.55, l.def.z + l.def.dirZ * 0.35);
       this.levelGroup.add(hissRing);
 
-      // Floor pipe visually connecting leak to its shutoff valve
-      const vdx = l.def.valveX - l.def.x;
-      const vdz = l.def.valveZ - l.def.z;
-      const vLen = Math.hypot(vdx, vdz);
-      const linkPipe = new THREE.Mesh(
-        this.trackGeo(new THREE.CylinderGeometry(0.06, 0.06, vLen, 8)),
-        this.mats.pipeBrass,
-      );
-      linkPipe.position.set((l.def.x + l.def.valveX) * 0.5, 0.07, (l.def.z + l.def.valveZ) * 0.5);
-      linkPipe.rotation.x = Math.PI * 0.5;
-      linkPipe.rotation.z = -Math.atan2(vdx, vdz);
-      this.levelGroup.add(linkPipe);
+      // Neatly routed 90-degree orthogonal brass gas pipe connecting leak to shutoff valve
+      this.addOrthogonalRun(l.def.x, l.def.z, l.def.valveX, l.def.valveZ, this.mats.pipeBrass, 0.055, 0.06, false);
+      this.addContactShadow(l.def.x, l.def.z, 0.45);
+      this.addContactShadow(l.def.valveX, l.def.valveZ, 0.45);
 
       const vPost = new THREE.Mesh(
         this.trackGeo(new THREE.CylinderGeometry(0.11, 0.14, 1.0, 10)),
@@ -355,6 +436,7 @@ export class WorldBuilder {
       group.add(needle);
 
       this.levelGroup.add(group);
+      this.addContactShadow(b.def.x, b.def.z, 0.92);
       this.boilerVisuals.push({ body: group, needle, baseX: b.def.x, baseZ: b.def.z });
     }
 
@@ -484,38 +566,74 @@ export class WorldBuilder {
     g.rotation.y = rotY;
 
     if (kind === 'crate') {
-      const box = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.95, 0.95, 0.95)), this.mats.crateWood);
-      box.position.y = 0.475;
-      box.castShadow = true;
-      box.receiveShadow = true;
-      g.add(box);
+      this.addContactShadow(x, z, 0.72);
+      const inner = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.84, 0.84, 0.84)), this.mats.crateWood);
+      inner.position.y = 0.47;
+      inner.castShadow = true;
+      inner.receiveShadow = true;
+      g.add(inner);
+      // Heavy framed outer timber rails
+      const railGeo = this.trackGeo(new THREE.BoxGeometry(0.96, 0.11, 0.96));
+      for (const ry of [0.06, 0.88]) {
+        const rail = new THREE.Mesh(railGeo, this.mats.crateWood);
+        rail.position.y = ry;
+        rail.castShadow = true;
+        g.add(rail);
+      }
+      const cornerGeo = this.trackGeo(new THREE.BoxGeometry(0.11, 0.94, 0.11));
+      for (const cx of [-0.43, 0.43]) {
+        for (const cz of [-0.43, 0.43]) {
+          const post = new THREE.Mesh(cornerGeo, this.mats.crateWood);
+          post.position.set(cx, 0.47, cz);
+          post.castShadow = true;
+          g.add(post);
+        }
+      }
     } else if (kind === 'barrel') {
-      const drum = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.38, 0.38, 1.08, 14)), this.mats.barrelBlue);
+      this.addContactShadow(x, z, 0.56);
+      const drum = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.38, 0.38, 1.08, 18)), this.mats.barrelBlue);
       drum.position.y = 0.54;
       drum.castShadow = true;
       drum.receiveShadow = true;
       g.add(drum);
-      const rib = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.39, 0.03, 6, 14)), this.mats.darkMetal);
-      rib.rotation.x = Math.PI * 0.5;
-      rib.position.y = 0.54;
-      g.add(rib);
+      // Stamped double rolling ribs + top rim + bung cap
+      const ribGeo = this.trackGeo(new THREE.TorusGeometry(0.39, 0.028, 8, 18));
+      for (const ry of [0.05, 0.36, 0.72, 1.06]) {
+        const rib = new THREE.Mesh(ribGeo, this.mats.darkMetal);
+        rib.rotation.x = Math.PI * 0.5;
+        rib.position.y = ry;
+        g.add(rib);
+      }
+      const bung = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.05, 0.05, 0.06, 8)), this.mats.pipeBrass);
+      bung.position.set(0.16, 1.1, 0.08);
+      g.add(bung);
     } else if (kind === 'workbench') {
-      const top = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.2, 0.14, 0.95)), this.mats.crateWood);
+      this.addContactShadow(x, z, 1.35, 0.72);
+      const top = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.2, 0.12, 0.95)), this.mats.crateWood);
       top.position.y = 0.92;
       top.castShadow = true;
       top.receiveShadow = true;
       g.add(top);
-      const legGeo = this.trackGeo(new THREE.BoxGeometry(0.12, 0.9, 0.12));
-      for (const lx of [-0.95, 0.95]) {
-        for (const lz of [-0.36, 0.36]) {
+      const lowerShelf = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.0, 0.06, 0.8)), this.mats.darkMetal);
+      lowerShelf.position.y = 0.28;
+      lowerShelf.receiveShadow = true;
+      g.add(lowerShelf);
+      const legGeo = this.trackGeo(new THREE.BoxGeometry(0.1, 0.9, 0.1));
+      for (const lx of [-0.98, 0.98]) {
+        for (const lz of [-0.38, 0.38]) {
           const leg = new THREE.Mesh(legGeo, this.mats.darkMetal);
           leg.position.set(lx, 0.45, lz);
           leg.castShadow = true;
           g.add(leg);
         }
       }
+      // Heavy iron bench vise mounted on corner
+      const vise = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 0.18, 0.22)), this.mats.darkMetal);
+      vise.position.set(0.82, 1.06, 0.36);
+      vise.castShadow = true;
+      g.add(vise);
     } else if (kind === 'shelf') {
-      // Authored open multi-tier industrial rack with corner posts & stocked crates
+      this.addContactShadow(x, z, 1.25, 0.52);
       const postGeo = this.trackGeo(new THREE.BoxGeometry(0.08, 1.9, 0.08));
       for (const px of [-0.95, 0.95]) {
         for (const pz of [-0.24, 0.24]) {
@@ -536,21 +654,25 @@ export class WorldBuilder {
       miniCrate.position.set(-0.42, 1.27, 0);
       miniCrate.castShadow = true;
       g.add(miniCrate);
-      const miniCan = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 0.34, 10)), this.mats.barrelBlue);
+      const miniCan = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.14, 0.14, 0.34, 12)), this.mats.barrelBlue);
       miniCan.position.set(0.45, 1.25, 0);
       miniCan.castShadow = true;
       g.add(miniCan);
     } else if (kind === 'toolbox') {
       const box = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.54, 0.28, 0.28)), this.mats.valveRed);
-      box.position.y = 1.13;
+      box.position.y = 1.12;
       box.castShadow = true;
       g.add(box);
       const handle = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.24, 0.05, 0.05)), this.mats.darkMetal);
-      handle.position.y = 1.3;
+      handle.position.y = 1.29;
       g.add(handle);
     } else if (kind === 'cone') {
-      const cone = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.24, 0.65, 12)), this.mats.coneOrange);
-      cone.position.y = 0.33;
+      this.addContactShadow(x, z, 0.36);
+      const base = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.42, 0.05, 0.42)), this.mats.coneOrange);
+      base.position.y = 0.025;
+      g.add(base);
+      const cone = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.19, 0.62, 14)), this.mats.coneOrange);
+      cone.position.y = 0.34;
       cone.castShadow = true;
       g.add(cone);
     }
@@ -558,7 +680,12 @@ export class WorldBuilder {
     this.levelGroup.add(g);
   }
 
-  sync(hazards: HazardSystem, elapsed: number, highlightPos?: { x: number; z: number } | null): void {
+  sync(
+    hazards: HazardSystem,
+    elapsed: number,
+    highlightPos?: { x: number; z: number } | null,
+    fluid?: FluidSolver,
+  ): void {
     // Doors
     for (let i = 0; i < hazards.doors.length; i++) {
       const d = hazards.doors[i];
@@ -652,11 +779,13 @@ export class WorldBuilder {
       }
     }
 
-    // Exit beacon spin
+    // Exit beacon spin — stays completely hidden until its room is actually opened!
     if (this.exitBeaconGroup && this.exitLight) {
+      const exitVisible = !fluid || fluid.isWorldPointVisible(this.exitWorldPos.x, this.exitWorldPos.z);
+      this.exitBeaconGroup.visible = exitVisible;
       this.exitBeaconGroup.rotation.y = elapsed * 2.4;
       this.exitBeaconGroup.position.y = 1.65 + Math.sin(elapsed * 3.5) * 0.14;
-      this.exitLight.intensity = 4.8 + Math.sin(elapsed * 5) * 1.4;
+      this.exitLight.intensity = exitVisible ? 5.2 + Math.sin(elapsed * 5) * 1.4 : 0;
     }
   }
 

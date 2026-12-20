@@ -3,111 +3,231 @@ import { MeshBasicNodeMaterial } from 'three/webgpu';
 import type { SeededRng } from '../core/rng';
 import type { FluidSolver } from '../sim/fluid-solver';
 
-interface AirStreak {
+interface StreamSeed {
   x: number;
   y: number;
   z: number;
   life: number;
   maxLife: number;
+  phase: number;
 }
 
 /**
- * Real velocity-advected Airflow Streamlines ("Air Lines") + lit dust motes!
- * Invisible in still air; the instant a fan kicks on, a door swings open, a doorway
- * back-blasts, or you flick your arm, crisp tapered wind ribbons visibly curl along
- * the live Navier-Stokes velocity field (strictly masked to open-air visible rooms!).
+ * Curved, hairline-tapered multi-segment fluid streamline ribbons!
+ * Instead of chunky straight sticks, each ribbon integrates 10 curved points along
+ * the live Navier-Stokes velocity field so airflow genuinely bends around corners,
+ * swirls into exhaust fans, and curls through open doorways.
  */
 export class AirflowLinesSystem {
   readonly group = new THREE.Group();
-  private readonly maxStreaks = 180;
-  private readonly streaks: AirStreak[] = [];
-  private readonly inst: THREE.InstancedMesh;
-  private readonly geo: THREE.BoxGeometry;
+
+  private readonly ribbonCount = 68;
+  private readonly segs = 10; // 11 points -> 22 vertices per curved ribbon
+  private readonly seeds: StreamSeed[] = [];
+
+  private readonly positions: Float32Array;
+  private readonly colors: Float32Array;
+  private readonly geo: THREE.BufferGeometry;
   private readonly mat: MeshBasicNodeMaterial;
-  private readonly dummy = new THREE.Object3D();
-  private readonly lookTarget = new THREE.Vector3();
+  private readonly mesh: THREE.Mesh;
+
   private readonly worldWidth: number;
   private readonly worldDepth: number;
+
+  // Reusable scratch arrays for tracing one curved ribbon without GC allocations
+  private readonly ptX = new Float32Array(11);
+  private readonly ptZ = new Float32Array(11);
+  private readonly ptSpd = new Float32Array(11);
 
   constructor(worldWidth: number, worldDepth: number, rng: SeededRng) {
     this.worldWidth = worldWidth;
     this.worldDepth = worldDepth;
 
-    // Razor-thin, crisp tapered streak aligned along local +Z
-    this.geo = new THREE.BoxGeometry(0.022, 0.018, 0.42);
+    const vertsPerRibbon = (this.segs + 1) * 2;
+    const totalVerts = this.ribbonCount * vertsPerRibbon;
+    const trisPerRibbon = this.segs * 2;
+    const indices = new Uint32Array(this.ribbonCount * trisPerRibbon * 3);
+
+    let idxOffset = 0;
+    for (let r = 0; r < this.ribbonCount; r++) {
+      const baseV = r * vertsPerRibbon;
+      for (let s = 0; s < this.segs; s++) {
+        const v0 = baseV + s * 2;
+        const v1 = v0 + 1;
+        const v2 = v0 + 2;
+        const v3 = v0 + 3;
+        indices[idxOffset++] = v0;
+        indices[idxOffset++] = v2;
+        indices[idxOffset++] = v1;
+        indices[idxOffset++] = v1;
+        indices[idxOffset++] = v2;
+        indices[idxOffset++] = v3;
+      }
+    }
+
+    this.positions = new Float32Array(totalVerts * 3);
+    this.colors = new Float32Array(totalVerts * 3);
+
+    this.geo = new THREE.BufferGeometry();
+    this.geo.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
+    this.geo.setAttribute('color', new THREE.BufferAttribute(this.colors, 3));
+    this.geo.setIndex(new THREE.BufferAttribute(indices, 1));
+
+    // Additive vertex-colored hairline ribbons: black vertices vanish completely so tips fade silky-smooth!
     this.mat = new MeshBasicNodeMaterial({
-      color: 0xdcf4ff,
+      vertexColors: true,
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.52,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
     });
 
-    this.inst = new THREE.InstancedMesh(this.geo, this.mat, this.maxStreaks);
-    this.inst.frustumCulled = false;
-    this.inst.renderOrder = 12;
-    this.group.add(this.inst);
+    this.mesh = new THREE.Mesh(this.geo, this.mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 13;
+    this.group.add(this.mesh);
 
-    for (let i = 0; i < this.maxStreaks; i++) {
-      this.streaks.push({
-        x: rng.range(-worldWidth * 0.46, worldWidth * 0.46),
-        y: rng.range(0.28, 1.45),
-        z: rng.range(-worldDepth * 0.46, worldDepth * 0.46),
+    for (let i = 0; i < this.ribbonCount; i++) {
+      this.seeds.push({
+        x: rng.range(-worldWidth * 0.45, worldWidth * 0.45),
+        y: rng.range(0.32, 1.38),
+        z: rng.range(-worldDepth * 0.45, worldDepth * 0.45),
         life: rng.range(0, 1.4),
-        maxLife: rng.range(0.9, 1.8),
+        maxLife: rng.range(0.9, 1.7),
+        phase: rng.range(0, Math.PI * 2),
       });
     }
   }
 
   update(dt: number, fluid: FluidSolver, rng: SeededRng): void {
-    const halfW = this.worldWidth * 0.47;
-    const halfD = this.worldDepth * 0.47;
+    const halfW = this.worldWidth * 0.46;
+    const halfD = this.worldDepth * 0.46;
+    const vertsPerRibbon = (this.segs + 1) * 2;
+    const stepDt = 0.042; // trace ~0.42s of curved streamline path per ribbon
 
-    for (let i = 0; i < this.maxStreaks; i++) {
-      const s = this.streaks[i];
-      s.life -= dt;
+    for (let r = 0; r < this.ribbonCount; r++) {
+      const seed = this.seeds[r];
+      seed.life -= dt;
 
-      const gx = Math.floor(fluid.worldToGridX(s.x));
-      const gz = Math.floor(fluid.worldToGridZ(s.z));
-      const outOfBounds = gx <= 1 || gx >= fluid.cols - 2 || gz <= 1 || gz >= fluid.rows - 2;
-      const inSolid = outOfBounds || fluid.solid[gz * fluid.cols + gx] !== 0;
+      const gx = Math.floor(fluid.worldToGridX(seed.x));
+      const gz = Math.floor(fluid.worldToGridZ(seed.z));
+      const out = gx <= 1 || gx >= fluid.cols - 2 || gz <= 1 || gz >= fluid.rows - 2;
+      const inSolid = out || fluid.solid[gz * fluid.cols + gx] !== 0;
 
-      if (s.life <= 0 || inSolid) {
-        s.x = rng.range(-halfW, halfW);
-        s.y = rng.range(0.25, 1.45);
-        s.z = rng.range(-halfD, halfD);
-        s.maxLife = rng.range(0.85, 1.65);
-        s.life = s.maxLife;
+      if (seed.life <= 0 || inSolid) {
+        seed.x = rng.range(-halfW, halfW);
+        seed.y = rng.range(0.3, 1.35);
+        seed.z = rng.range(-halfD, halfD);
+        seed.maxLife = rng.range(0.85, 1.65);
+        seed.life = seed.maxLife;
       }
 
-      const probe = fluid.probe(s.x, s.z);
-      s.x += probe.vx * dt * 1.15;
-      s.z += probe.vz * dt * 1.15;
+      const p0 = fluid.probe(seed.x, seed.z);
+      seed.x += p0.vx * dt * 0.9;
+      seed.z += p0.vz * dt * 0.9;
 
-      // Only draw crisp air lines where air is ACTUALLY moving AND inside visible open rooms!
-      const visible = fluid.isWorldPointVisible(s.x, s.z);
-      const speedNorm = THREE.MathUtils.clamp((probe.speed - 0.55) / 4.2, 0, 1);
+      const baseV = r * vertsPerRibbon;
+      const vis = fluid.isWorldPointVisible(seed.x, seed.z);
+      const lifeFade = Math.sin((seed.life / seed.maxLife) * Math.PI);
 
-      if (!visible || speedNorm <= 0.02) {
-        this.dummy.scale.set(0, 0, 0);
-        this.dummy.updateMatrix();
-        this.inst.setMatrixAt(i, this.dummy.matrix);
+      // Hide completely in still air or behind closed doors!
+      if (!vis || p0.speed < 0.85 || lifeFade < 0.02) {
+        for (let v = 0; v < vertsPerRibbon; v++) {
+          const o = (baseV + v) * 3;
+          this.positions[o] = 0;
+          this.positions[o + 1] = -10;
+          this.positions[o + 2] = 0;
+          this.colors[o] = 0;
+          this.colors[o + 1] = 0;
+          this.colors[o + 2] = 0;
+        }
         continue;
       }
 
-      const lifeCurve = Math.sin((s.life / s.maxLife) * Math.PI);
-      const lenScale = (0.45 + speedNorm * 2.4) * lifeCurve;
-      const thickScale = (0.55 + speedNorm * 0.65) * lifeCurve;
+      // Trace 11 curved points forward along the live Navier-Stokes velocity field (mid-point RK2!)
+      let cx = seed.x;
+      let cz = seed.z;
+      for (let s = 0; s <= this.segs; s++) {
+        this.ptX[s] = cx;
+        this.ptZ[s] = cz;
+        const pr = fluid.probe(cx, cz);
+        this.ptSpd[s] = pr.speed;
+        if (s < this.segs) {
+          // Midpoint RK2 step so curves trace swirling vortices smoothly
+          const mx = cx + pr.vx * stepDt * 0.5;
+          const mz = cz + pr.vz * stepDt * 0.5;
+          const pm = fluid.probe(mx, mz);
+          const nx = cx + pm.vx * stepDt;
+          const nz = cz + pm.vz * stepDt;
+          const ngx = Math.floor(fluid.worldToGridX(nx));
+          const ngz = Math.floor(fluid.worldToGridZ(nz));
+          if (
+            ngx > 1 &&
+            ngx < fluid.cols - 2 &&
+            ngz > 1 &&
+            ngz < fluid.rows - 2 &&
+            fluid.solid[ngz * fluid.cols + ngx] === 0 &&
+            fluid.isWorldPointVisible(nx, nz)
+          ) {
+            cx = nx;
+            cz = nz;
+          }
+        }
+      }
 
-      this.dummy.position.set(s.x, s.y, s.z);
-      this.lookTarget.set(s.x + probe.vx, s.y, s.z + probe.vz);
-      this.dummy.lookAt(this.lookTarget);
-      this.dummy.scale.set(thickScale, thickScale, lenScale);
-      this.dummy.updateMatrix();
-      this.inst.setMatrixAt(i, this.dummy.matrix);
+      // Extrude razor-thin curved ribbon with tapered ends and silky alpha fade
+      for (let s = 0; s <= this.segs; s++) {
+        const t = s / this.segs;
+        const prev = Math.max(0, s - 1);
+        const next = Math.min(this.segs, s + 1);
+        let tx = this.ptX[next] - this.ptX[prev];
+        let tz = this.ptZ[next] - this.ptZ[prev];
+        const tLen = Math.hypot(tx, tz) + 1e-5;
+        tx /= tLen;
+        tz /= tLen;
+        // Perpendicular ribbon normal in XZ plane
+        const perpX = -tz;
+        const perpZ = tx;
+
+        // Hairline width tapering to 0 at both head & tail!
+        const taper = Math.sin(t * Math.PI);
+        const speedNorm = THREE.MathUtils.clamp((this.ptSpd[s] - 0.65) / 5.5, 0, 1);
+        const halfWidth = (0.004 + 0.019 * speedNorm) * taper;
+
+        // Slight vertical wave so ribbons drift gracefully in 3D space
+        const py = seed.y + Math.sin(t * Math.PI * 1.5 + seed.phase) * 0.08;
+        const px = this.ptX[s];
+        const pz = this.ptZ[s];
+
+        // Crisp cool-white intensity scaled by speed & smooth head/tail fade
+        const bright = taper * lifeFade * (0.28 + speedNorm * 0.72);
+        const cr = bright * 0.74;
+        const cg = bright * 0.92;
+        const cb = bright * 1.0;
+
+        const vL = (baseV + s * 2) * 3;
+        const vR = vL + 3;
+
+        this.positions[vL] = px - perpX * halfWidth;
+        this.positions[vL + 1] = py;
+        this.positions[vL + 2] = pz - perpZ * halfWidth;
+
+        this.positions[vR] = px + perpX * halfWidth;
+        this.positions[vR + 1] = py;
+        this.positions[vR + 2] = pz + perpZ * halfWidth;
+
+        this.colors[vL] = cr;
+        this.colors[vL + 1] = cg;
+        this.colors[vL + 2] = cb;
+        this.colors[vR] = cr;
+        this.colors[vR + 1] = cg;
+        this.colors[vR + 2] = cb;
+      }
     }
 
-    this.inst.instanceMatrix.needsUpdate = true;
+    (this.geo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+    (this.geo.attributes.color as THREE.BufferAttribute).needsUpdate = true;
   }
 
   dispose(): void {

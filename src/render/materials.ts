@@ -24,6 +24,7 @@ export interface MaterialLibrary {
   goreGloss: MeshPhysicalNodeMaterial;
   boneClean: MeshStandardNodeMaterial;
   charredSoot: MeshStandardNodeMaterial;
+  contactShadow: MeshStandardNodeMaterial;
   dispose(): void;
 }
 
@@ -140,6 +141,69 @@ export function createMaterialLibrary(): MaterialLibrary {
     false,
   );
   textures.push(floorBumpTex);
+
+  // 1c. Concrete floor roughness map (matte concrete slabs + damp low-roughness oil spots!)
+  const floorRoughTex = makeCanvasTexture(
+    512,
+    512,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#c8c8c8'; // ~0.78 roughness base
+      ctx.fillRect(0, 0, w, h);
+      // Damp glossy grease patches (low roughness = bright specular reflections!)
+      const patches = [
+        [150, 260, 110],
+        [390, 110, 85],
+        [90, 420, 75],
+      ];
+      for (const [px, py, pr] of patches) {
+        const g = ctx.createRadialGradient(px, py, 8, px, py, pr);
+        g.addColorStop(0, '#2a2a2a');
+        g.addColorStop(1, '#c8c8c8');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(px, py, pr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Grout seams stay matte
+      ctx.strokeStyle = '#f2f2f2';
+      ctx.lineWidth = 5;
+      const step = w / 4;
+      for (let i = 0; i <= 4; i++) {
+        ctx.beginPath();
+        ctx.moveTo(i * step, 0);
+        ctx.lineTo(i * step, h);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, i * step);
+        ctx.lineTo(w, i * step);
+        ctx.stroke();
+      }
+    },
+    6,
+    4,
+    false,
+  );
+  textures.push(floorRoughTex);
+
+  // 1d. Soft radial contact shadow decal texture for grounding props, barrels & characters!
+  const contactShadowTex = makeCanvasTexture(
+    128,
+    128,
+    (ctx, w, h) => {
+      const g = ctx.createRadialGradient(w * 0.5, h * 0.5, w * 0.08, w * 0.5, h * 0.5, w * 0.5);
+      g.addColorStop(0, 'rgba(0, 0, 0, 0.78)');
+      g.addColorStop(0.58, 'rgba(0, 0, 0, 0.36)');
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+    },
+    1,
+    1,
+    false,
+  );
+  contactShadowTex.wrapS = THREE.ClampToEdgeWrapping;
+  contactShadowTex.wrapT = THREE.ClampToEdgeWrapping;
+  textures.push(contactShadowTex);
 
   // 2. Industrial wall paneling with hazard bottom stripe
   const wallTex = makeCanvasTexture(
@@ -278,9 +342,10 @@ export function createMaterialLibrary(): MaterialLibrary {
     floor: new MeshStandardNodeMaterial({
       map: floorColorTex,
       bumpMap: floorBumpTex,
-      bumpScale: 0.045,
-      roughness: 0.58,
-      metalness: 0.14,
+      bumpScale: 0.055,
+      roughnessMap: floorRoughTex,
+      roughness: 0.85,
+      metalness: 0.16,
     }),
     wallBody: new MeshStandardNodeMaterial({
       map: wallTex,
@@ -391,6 +456,15 @@ export function createMaterialLibrary(): MaterialLibrary {
       color: 0x171618,
       roughness: 0.94,
       metalness: 0.04,
+    }),
+    contactShadow: new MeshStandardNodeMaterial({
+      map: contactShadowTex,
+      color: 0x000000,
+      transparent: true,
+      opacity: 0.88,
+      roughness: 1.0,
+      metalness: 0.0,
+      depthWrite: false,
     }),
   };
 

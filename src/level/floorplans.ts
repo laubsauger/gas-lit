@@ -9,11 +9,11 @@ export const FLOORPLANS: readonly FloorplanDef[] = [
     depth: 16,
     timeLimitSec: 80,
     matchesStart: 5,
-    spawn: { x: -9.2, z: 3.6 },
+    spawn: { x: -9.4, z: 4.0 },
     partySpawns: [
-      { x: -9.2, z: 3.6 },
-      { x: -7.8, z: 4.8 },
-      { x: -0.4, z: -4.2 },
+      { x: -9.4, z: 4.0 },
+      { x: -8.2, z: 5.1 },
+      { x: -10.3, z: 2.8 },
     ],
     exit: { x: 9.6, z: -4.4, radius: 1.5 },
     walls: [
@@ -126,8 +126,8 @@ export const FLOORPLANS: readonly FloorplanDef[] = [
     spawn: { x: -9.6, z: -5.0 },
     partySpawns: [
       { x: -9.6, z: -5.0 },
-      { x: -8.1, z: -5.6 },
-      { x: 0.8, z: 3.6 },
+      { x: -8.3, z: -5.8 },
+      { x: -10.3, z: -3.7 },
     ],
     exit: { x: 9.7, z: 5.2, radius: 1.5 },
     walls: [
@@ -250,8 +250,8 @@ export const FLOORPLANS: readonly FloorplanDef[] = [
     spawn: { x: -9.6, z: 0.0 },
     partySpawns: [
       { x: -9.6, z: 0.0 },
-      { x: -9.1, z: 1.8 },
-      { x: -2.4, z: -4.2 },
+      { x: -8.8, z: 1.3 },
+      { x: -8.8, z: -1.3 },
     ],
     exit: { x: 9.8, z: 0.0, radius: 1.55 },
     walls: [

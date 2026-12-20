@@ -206,11 +206,12 @@ export class TinderGame {
   }
 
   private setupBaseLighting(): void {
-    // True moody darkness — closed rooms stay pitch black and open rooms rely on your matchstick!
-    const hemi = new THREE.HemisphereLight(0x1f2d42, 0x05060a, 0.08);
+    // GENUINE pitch-dark facility: unlit corners drop to near-black so your shadow-casting
+    // matchstick carves a dramatic, cinematic pool of warm light around your huddled crew!
+    const hemi = new THREE.HemisphereLight(0x1a2638, 0x030407, 0.022);
     this.scene.add(hemi);
 
-    const moonKey = new THREE.DirectionalLight(0x3a5480, 0.06);
+    const moonKey = new THREE.DirectionalLight(0x304870, 0.018);
     moonKey.position.set(-8, 18, 9);
     moonKey.castShadow = true;
     moonKey.shadow.mapSize.set(1024, 1024);
@@ -220,7 +221,7 @@ export class TinderGame {
     moonKey.shadow.camera.bottom = -12;
     moonKey.shadow.camera.near = 2;
     moonKey.shadow.camera.far = 36;
-    moonKey.shadow.bias = -0.001;
+    moonKey.shadow.bias = -0.0005;
     this.scene.add(moonKey);
   }
 
@@ -306,7 +307,7 @@ export class TinderGame {
     for (let i = 0; i < 20; i++) this.fluid.computeVisibility(this.player.x, this.player.z);
 
     this.cameraRig.snapTo(this.player.x, this.player.z);
-    this.world.sync(this.hazards, 0, null);
+    this.world.sync(this.hazards, 0, null, this.fluid);
   }
 
   private showBanner(text: string, sec = 2.0): void {
@@ -331,7 +332,7 @@ export class TinderGame {
       this.fluid.step(dt * 0.5);
       this.fluid.computeVisibility(this.player.x, this.player.z);
       this.airflowLines.update(dt, this.fluid, this.rng);
-      this.world.sync(this.hazards, elapsed, null);
+      this.world.sync(this.hazards, elapsed, null, this.fluid);
       this.sound.updateContinuous(dt, 0, false, this.rng);
       return;
     }
@@ -568,7 +569,7 @@ export class TinderGame {
 
     this.airflowLines.update(dt, this.fluid, this.rng);
     this.gore.update(dt, this.fluid, this.currentPlan.walls, this.hazards.doorColliders, this.rng);
-    this.world.sync(this.hazards, elapsed, this.phase === 'playing' ? this.nearestInteractPos : null);
+    this.world.sync(this.hazards, elapsed, this.phase === 'playing' ? this.nearestInteractPos : null, this.fluid);
 
     // Continuous fluid-driven audio (gas hiss + Geiger LEL clicks)
     this.sound.updateContinuous(dt, this.smoothLelPercent / 100, this.phase === 'playing', this.rng);

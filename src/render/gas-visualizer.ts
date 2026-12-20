@@ -101,7 +101,7 @@ export class GasVisualizer {
       this.group.add(mesh);
     }
 
-    // Closed-Room Fog-of-War Shroud right above wall tops: unopened rooms stay pitch black!
+    // Closed-Room Fog-of-War Shroud right above wall tops: 100% OPAQUE pitch black over unopened rooms!
     this.shroudMat = new MeshBasicNodeMaterial({
       transparent: true,
       depthWrite: false,
@@ -109,14 +109,14 @@ export class GasVisualizer {
     });
     const sUv = uv();
     const visSample = texture(fluid.visTexture, sUv).r;
-    const shroudAlpha = float(1.0).sub(smoothstep(0.08, 0.85, visSample)).mul(0.96);
-    this.shroudMat.colorNode = vec3(0.03, 0.038, 0.055);
+    const shroudAlpha = float(1.0).sub(smoothstep(0.06, 0.72, visSample));
+    this.shroudMat.colorNode = vec3(0.012, 0.015, 0.024);
     this.shroudMat.opacityNode = shroudAlpha;
 
     this.shroudMesh = new THREE.Mesh(this.planeGeo, this.shroudMat);
     this.shroudMesh.rotation.x = -Math.PI * 0.5;
-    this.shroudMesh.position.y = 2.48;
-    this.shroudMesh.renderOrder = 18;
+    this.shroudMesh.position.y = 2.52;
+    this.shroudMesh.renderOrder = 22;
     this.group.add(this.shroudMesh);
 
     // 3 pooled dynamic blast lights

@@ -99,14 +99,15 @@ export class FlameEntity {
     this.haloMesh.position.set(0, 0.12, 0.41);
     this.stickPivot.add(this.haloMesh);
 
-    this.light = new THREE.PointLight(0xff9b3d, 16, 13.0, 1.5);
-    this.light.position.set(0, 0.42, 0.41);
+    this.light = new THREE.PointLight(0xff9b3d, 22, 11.8, 1.72);
+    this.light.position.set(0, 0.45, 0.41);
     this.light.castShadow = castShadow;
     if (castShadow) {
-      this.light.shadow.mapSize.set(1024, 1024);
-      this.light.shadow.bias = -0.0015;
-      this.light.shadow.camera.near = 0.2;
-      this.light.shadow.camera.far = 13.5;
+      this.light.shadow.mapSize.set(2048, 2048);
+      this.light.shadow.bias = -0.0004;
+      this.light.shadow.normalBias = 0.035;
+      this.light.shadow.camera.near = 0.18;
+      this.light.shadow.camera.far = 12.2;
     }
     this.stickPivot.add(this.light);
 
@@ -260,10 +261,10 @@ export class FlameEntity {
     );
 
     // Dynamic shadow-casting torchlight (shrinks tight when cupped with RMB, shifts vivid blue on clutch!)
-    const baseIntensity = this.shielded ? 6.2 : 18.5;
+    const baseIntensity = this.shielded ? 6.8 : 24.0;
     this.light.intensity =
       baseIntensity * lifeScale * (0.9 + flicker * 0.12) * (1 - this.windStress * 0.3) * (1 + this.ignitionCharge * 0.7);
-    this.light.distance = this.shielded ? 6.8 : 13.5;
+    this.light.distance = this.shielded ? 6.2 : 12.0;
     this.light.color.setRGB(
       1.0 - gasExcite * 0.55,
       0.62 + gasExcite * 0.26,
