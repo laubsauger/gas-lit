@@ -1,10 +1,15 @@
 import * as THREE from 'three';
-import { MeshPhysicalNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
+import { MeshPhysicalNodeMaterial, MeshStandardNodeMaterial, SpriteNodeMaterial } from 'three/webgpu';
 import type { SeededRng } from '../core/rng';
 import type { WallRect } from '../core/types';
 import { resolveCircleWorldCollision, type DoorColliderSegment } from '../level/collision';
 import type { MaterialLibrary } from './materials';
 import type { FluidSolver } from '../sim/fluid-solver';
+import {
+  createFlameCoronaTexture,
+  createFlameTeardropGeometry,
+  createSimpleFlameTslMaterial,
+} from '../entities/flame';
 
 interface ParticleChunk {
   kind: 'gib' | 'bone' | 'spark';
@@ -211,17 +216,39 @@ export class GoreVfxSystem {
     stick.position.set(0, 0.06, withGloveHand ? 0.2 : 0);
     group.add(stick);
 
-    const tipMat = this.trackMat(
-      new MeshStandardNodeMaterial({
-        color: 0xfff0a8,
-        emissive: 0xff6a00,
-        emissiveIntensity: 4.0,
-        roughness: 0.15,
-      }),
+    const tipZ = withGloveHand ? 0.34 : 0.16;
+    const outerFlame = new THREE.Mesh(
+      this.trackGeo(createFlameTeardropGeometry(0.088, 0.32)),
+      this.trackMat(createSimpleFlameTslMaterial(false)),
     );
-    const tip = new THREE.Mesh(this.trackGeo(new THREE.ConeGeometry(0.065, 0.18, 8)), tipMat);
-    tip.position.set(0, 0.2, withGloveHand ? 0.34 : 0.16);
-    group.add(tip);
+    outerFlame.position.set(0, 0.11, tipZ);
+    outerFlame.renderOrder = 16;
+    group.add(outerFlame);
+
+    const innerFlame = new THREE.Mesh(
+      this.trackGeo(createFlameTeardropGeometry(0.048, 0.19)),
+      this.trackMat(createSimpleFlameTslMaterial(true)),
+    );
+    innerFlame.position.set(0, 0.115, tipZ);
+    innerFlame.renderOrder = 17;
+    group.add(innerFlame);
+
+    const coronaTex = createFlameCoronaTexture();
+    const coronaSprite = new THREE.Sprite(
+      this.trackMat(
+        new SpriteNodeMaterial({
+          map: coronaTex,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          opacity: 0.8,
+        }),
+      ),
+    );
+    coronaSprite.position.set(0, 0.22, tipZ);
+    coronaSprite.scale.set(0.55, 0.65, 1);
+    coronaSprite.renderOrder = 18;
+    group.add(coronaSprite);
 
     const light = new THREE.PointLight(0xff7d24, 0, 6.5, 1.8);
     light.position.set(0, 0.35, withGloveHand ? 0.32 : 0.14);
