@@ -1,13 +1,20 @@
 import * as THREE from 'three';
-import { MeshStandardNodeMaterial } from 'three/webgpu';
-import type { FloorplanDef } from '../core/types';
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
+import type { ModelLibrary } from '../assets/model-library';
+import type { FloorplanDef, RoomZoneDef } from '../core/types';
 import type { FluidSolver } from '../sim/fluid-solver';
 import type { HazardSystem } from '../sim/hazards';
 import type { MaterialLibrary } from './materials';
 
 interface DoorVisual {
-  pivot: THREE.Group;
-  panel: THREE.Mesh;
+  root: THREE.Group;
+  slab: THREE.Group;
+}
+
+interface BreakerVisual {
+  light: THREE.PointLight;
+  x: number;
+  z: number;
 }
 
 interface FanVisual {
@@ -34,10 +41,21 @@ interface PropaneVisual {
   bodyMat: MeshStandardNodeMaterial;
 }
 
+interface RoomFogVisual {
+  def: RoomZoneDef;
+  shroudMesh: THREE.Mesh;
+  shroudMat: MeshBasicNodeMaterial;
+  opacity: number;
+  light: THREE.PointLight | null;
+  bulbMat: MeshStandardNodeMaterial | null;
+  baseIntensity: number;
+}
+
 export class WorldBuilder {
   readonly root = new THREE.Group();
   private readonly levelGroup = new THREE.Group();
   private readonly mats: MaterialLibrary;
+  private readonly models: ModelLibrary;
 
   private doorVisuals: DoorVisual[] = [];
   private fanVisuals: FanVisual[] = [];
@@ -45,15 +63,20 @@ export class WorldBuilder {
   private boilerVisuals: BoilerVisual[] = [];
   private flourVisuals: THREE.Group[] = [];
   private propaneVisuals: PropaneVisual[] = [];
+  private breakerVisuals: BreakerVisual[] = [];
+  private roomVisuals: RoomFogVisual[] = [];
   private exitBeaconGroup: THREE.Group | null = null;
+  private exitDoorLeafL: THREE.Group | null = null;
+  private exitDoorLeafR: THREE.Group | null = null;
   private exitLight: THREE.PointLight | null = null;
   private exitWorldPos = { x: 0, z: 0 };
   private interactRing: THREE.Mesh | null = null;
   private ownedMaterials: THREE.Material[] = [];
   private ownedGeometries: THREE.BufferGeometry[] = [];
 
-  constructor(mats: MaterialLibrary) {
+  constructor(mats: MaterialLibrary, models: ModelLibrary) {
     this.mats = mats;
+    this.models = models;
     this.root.add(this.levelGroup);
   }
 
@@ -167,102 +190,186 @@ export class WorldBuilder {
       cap.receiveShadow = true;
       this.levelGroup.add(cap);
 
-      // Baseboard trim + soft floor AO skirt along wall base
+      // Baseboard trim + Concept-A/B upper-wall steel conduit pipe & junction rail
       const trimGeo = this.trackGeo(new THREE.BoxGeometry(w.w + 0.1, 0.18, w.d + 0.1));
       const trim = new THREE.Mesh(trimGeo, this.mats.wallTrim);
       trim.position.set(w.x, 0.09, w.z);
       trim.castShadow = true;
       trim.receiveShadow = true;
       this.levelGroup.add(trim);
+
+      // Exposed rusted steel I-beam flange topping interior partition walls (Concept B architecture!)
+      if (w.w < 12 && w.d < 12) {
+        const ibeam = new THREE.Mesh(
+          this.trackGeo(new THREE.BoxGeometry(w.w + 0.14, 0.14, w.d + 0.14)),
+          this.mats.doorSteel,
+        );
+        ibeam.position.set(w.x, h - 0.12, w.z);
+        ibeam.castShadow = true;
+        this.levelGroup.add(ibeam);
+      }
+
+      // Upper wall-mounted horizontal conduit pipe running along long walls (Concept A detail!)
+      if (w.w >= 14 || w.d >= 12) {
+        const isHoriz = w.w >= w.d;
+        const pipeLen = (isHoriz ? w.w : w.d) - 1.2;
+        const upperPipe = new THREE.Mesh(
+          this.trackGeo(new THREE.CylinderGeometry(0.055, 0.055, pipeLen, 10)),
+          this.mats.pipeBrass,
+        );
+        if (isHoriz) {
+          upperPipe.rotation.z = Math.PI * 0.5;
+          upperPipe.position.set(w.x, h - 0.36, w.z + (w.z < 0 ? 0.32 : -0.32));
+        } else {
+          upperPipe.rotation.x = Math.PI * 0.5;
+          upperPipe.position.set(w.x + (w.x < 0 ? 0.32 : -0.32), h - 0.36, w.z);
+        }
+        upperPipe.castShadow = true;
+        this.levelGroup.add(upperPipe);
+      }
     }
 
-    // 3. Glossy iridescent gasoline puddles
-    for (const p of hazards.puddles) {
-      const pGeo = this.trackGeo(new THREE.CircleGeometry(p.radius, 28));
+    // 3. Organic irregular dark wet gasoline puddles (multi-lobe ShapeGeometry, NOT straight circles!)
+    for (let pi = 0; pi < hazards.puddles.length; pi++) {
+      const p = hazards.puddles[pi];
+      const shape = new THREE.Shape();
+      const lobes = 28;
+      for (let i = 0; i <= lobes; i++) {
+        const a = (i / lobes) * Math.PI * 2;
+        const n1 = Math.sin(a * 3 + pi * 1.9) * 0.22;
+        const n2 = Math.cos(a * 5 - pi * 2.7) * 0.12;
+        const n3 = Math.sin(a * 7 + pi * 0.8) * 0.06;
+        const r = p.radius * (0.78 + n1 + n2 + n3);
+        const px = Math.cos(a) * r;
+        const py = Math.sin(a) * r;
+        if (i === 0) shape.moveTo(px, py);
+        else shape.lineTo(px, py);
+      }
+      const pGeo = this.trackGeo(new THREE.ShapeGeometry(shape));
       const puddle = new THREE.Mesh(pGeo, this.mats.puddleGas);
       puddle.rotation.x = -Math.PI * 0.5;
-      puddle.position.set(p.x, 0.012, p.z);
-      puddle.scale.set(1.08, 0.92, 1);
+      puddle.position.set(p.x, 0.014, p.z);
       this.levelGroup.add(puddle);
     }
 
-    // 4. Authored reinforced steel doors (ribbed panel, porthole frame, push bar, bolted hinges)
-    for (const d of hazards.doors) {
-      const pivot = new THREE.Group();
-      pivot.position.set(d.def.hingeX, 0, d.def.hingeZ);
+    // 3b. True 3D Solid Pitch-Black Room Fog-of-War Volumes + Practical Industrial Corner Sconces
+    for (const room of plan.rooms) {
+      const shroudMat = this.trackMat(
+        new MeshBasicNodeMaterial({
+          color: 0x020305,
+          transparent: true,
+          opacity: 1.0,
+          depthWrite: true,
+        }),
+      );
+      const shroudMesh = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(room.w, 2.44, room.d)),
+        shroudMat,
+      );
+      shroudMesh.position.set(room.x, 1.22, room.z);
+      shroudMesh.renderOrder = 20;
+      this.levelGroup.add(shroudMesh);
 
-      const panelGeo = this.trackGeo(new THREE.BoxGeometry(d.def.width, 2.25, 0.24));
-      const panel = new THREE.Mesh(panelGeo, this.mats.doorSteel);
-      panel.position.set(d.def.width * 0.5, 1.13, 0);
-      panel.castShadow = true;
-      panel.receiveShadow = true;
-      pivot.add(panel);
+      let light: THREE.PointLight | null = null;
+      let bulbMat: MeshStandardNodeMaterial | null = null;
+      let baseIntensity = 0;
 
-      // Vertical reinforcement steel stiles
-      const stileGeo = this.trackGeo(new THREE.BoxGeometry(0.14, 2.26, 0.28));
-      for (const sx of [-d.def.width * 0.46, d.def.width * 0.46]) {
-        const stile = new THREE.Mesh(stileGeo, this.mats.darkMetal);
-        stile.position.set(sx, 0, 0);
-        panel.add(stile);
+      if (room.light) {
+        const lDef = room.light;
+        baseIntensity = lDef.intensity;
+        const fixture = new THREE.Group();
+        fixture.position.set(lDef.x, 2.05, lDef.z);
+
+        const cage = new THREE.Mesh(
+          this.trackGeo(new THREE.CylinderGeometry(0.16, 0.2, 0.22, 10)),
+          this.mats.darkMetal,
+        );
+        fixture.add(cage);
+
+        bulbMat = this.trackMat(
+          new MeshStandardNodeMaterial({
+            color: lDef.color,
+            emissive: lDef.color,
+            emissiveIntensity: 2.8,
+            roughness: 0.2,
+          }),
+        );
+        const bulb = new THREE.Mesh(this.trackGeo(new THREE.SphereGeometry(0.11, 10, 8)), bulbMat);
+        bulb.position.y = -0.1;
+        fixture.add(bulb);
+
+        light = new THREE.PointLight(lDef.color, 0, lDef.distance, 1.7);
+        light.position.set(0, -0.25, 0);
+        fixture.add(light);
+        this.levelGroup.add(fixture);
       }
 
-      const stripeGeo = this.trackGeo(new THREE.BoxGeometry(d.def.width - 0.24, 0.34, 0.27));
-      const stripe = new THREE.Mesh(stripeGeo, this.mats.hazardStripe);
-      stripe.position.set(0, -0.45, 0);
-      panel.add(stripe);
-
-      // Reinforced porthole window frame near upper center
-      const portRing = new THREE.Mesh(this.trackGeo(new THREE.TorusGeometry(0.24, 0.05, 8, 16)), this.mats.darkMetal);
-      portRing.position.set(0.15, 0.46, 0.12);
-      panel.add(portRing);
-
-      const barGeo = this.trackGeo(new THREE.BoxGeometry(d.def.width * 0.68, 0.09, 0.34));
-      const bar = new THREE.Mesh(barGeo, this.mats.valveRed);
-      bar.position.set(0, 0.02, 0);
-      panel.add(bar);
-
-      // Heavy hinge post + knuckles
-      const postGeo = this.trackGeo(new THREE.CylinderGeometry(0.16, 0.16, 2.35, 12));
-      const post = new THREE.Mesh(postGeo, this.mats.darkMetal);
-      post.position.set(d.def.hingeX, 1.18, d.def.hingeZ);
-      post.castShadow = true;
-      this.levelGroup.add(post);
-
-      this.levelGroup.add(pivot);
-      this.doorVisuals.push({ pivot, panel });
+      this.roomVisuals.push({
+        def: room,
+        shroudMesh,
+        shroudMat,
+        opacity: 1.0,
+        light,
+        bulbMat,
+        baseIntensity,
+      });
     }
 
-    // 5. Industrial ventilation fans & toggle switches
+    // 4. Heavy Riveted SLIDING STEEL AIRLOCK BLAST DOORS (Blender airlock-door.glb + floor tracks + hydraulic pistons!)
+    for (const d of hazards.doors) {
+      const root = new THREE.Group();
+      root.position.set(d.def.hingeX, 0, d.def.hingeZ);
+      root.rotation.y = -d.def.closedAngle;
+
+      // Recessed steel floor slide track
+      const track = new THREE.Mesh(
+        this.trackGeo(new THREE.BoxGeometry(d.def.width + 0.3, 0.05, 0.36)),
+        this.mats.darkMetal,
+      );
+      track.position.set(d.def.width * 0.5, 0.025, 0);
+      track.receiveShadow = true;
+      root.add(track);
+
+      // Heavy steel frame jamb posts & hydraulic side pistons
+      const postGeo = this.trackGeo(new THREE.BoxGeometry(0.24, 2.38, 0.42));
+      for (const px of [-0.08, d.def.width + 0.08]) {
+        const post = new THREE.Mesh(postGeo, this.mats.darkMetal);
+        post.position.set(px, 1.19, 0);
+        post.castShadow = true;
+        root.add(post);
+      }
+
+      // Sliding riveted Blender airlock slab!
+      const slab = new THREE.Group();
+      const glbDoor = this.models.clone('airlock-door');
+      glbDoor.scale.set(d.def.width, 1, 1);
+      slab.add(glbDoor);
+      slab.position.set(d.def.width * 0.5, 0, 0);
+      root.add(slab);
+
+      this.levelGroup.add(root);
+      this.doorVisuals.push({ root, slab });
+    }
+
+    // 5. Recessed Caged Exhaust Fans (Blender exhaust-fan.glb) & wall switches
     for (const f of hazards.fans) {
       const fanGroup = new THREE.Group();
-      fanGroup.position.set(f.def.x, 1.3, f.def.z);
+      fanGroup.position.set(f.def.x, 1.32, f.def.z);
       const yaw = Math.atan2(f.def.dirX, f.def.dirZ);
       fanGroup.rotation.y = yaw;
 
-      const ringGeo = this.trackGeo(new THREE.TorusGeometry(0.72, 0.13, 12, 24));
-      const ring = new THREE.Mesh(ringGeo, this.mats.darkMetal);
-      ring.castShadow = true;
-      fanGroup.add(ring);
-
-      // Protective steel wire safety grille cross-bars across fan front
-      const grilleGeo = this.trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 1.38, 6));
-      const g1 = new THREE.Mesh(grilleGeo, this.mats.darkMetal);
-      g1.position.z = 0.14;
-      fanGroup.add(g1);
-      const g2 = new THREE.Mesh(grilleGeo, this.mats.darkMetal);
-      g2.rotation.z = Math.PI * 0.5;
-      g2.position.z = 0.14;
-      fanGroup.add(g2);
+      const glbFan = this.models.clone('exhaust-fan');
+      fanGroup.add(glbFan);
 
       const blades = new THREE.Group();
-      const bladeGeo = this.trackGeo(new THREE.BoxGeometry(0.24, 1.12, 0.06));
+      const bladeGeo = this.trackGeo(new THREE.BoxGeometry(0.22, 1.12, 0.04));
       for (let b = 0; b < 3; b++) {
         const blade = new THREE.Mesh(bladeGeo, this.mats.hazardStripe);
         blade.rotation.z = (b * Math.PI) / 3;
         blade.rotation.y = 0.25;
         blades.add(blade);
       }
-      const hubGeo = this.trackGeo(new THREE.CylinderGeometry(0.16, 0.16, 0.18, 12));
+      const hubGeo = this.trackGeo(new THREE.CylinderGeometry(0.16, 0.16, 0.16, 12));
       const hub = new THREE.Mesh(hubGeo, this.mats.pipeBrass);
       hub.rotation.x = Math.PI * 0.5;
       blades.add(hub);
@@ -348,13 +455,12 @@ export class WorldBuilder {
       this.levelGroup.add(pipe);
     }
 
-    // 7. Hissing Pipe Leaks + Red Shutoff Valves (linked by brass floor pipe; no goofy green cone!)
+    // 7. Flanged Brass Pipe Leaks (Blender pipe-manifold.glb) + Red Shutoff Valves
     for (const l of hazards.leaks) {
-      const pipeGeo = this.trackGeo(new THREE.CylinderGeometry(0.15, 0.15, 1.3, 12));
-      const pipe = new THREE.Mesh(pipeGeo, this.mats.pipeBrass);
-      pipe.position.set(l.def.x, 0.65, l.def.z);
-      pipe.castShadow = true;
-      this.levelGroup.add(pipe);
+      const manifold = this.models.clone('pipe-manifold');
+      manifold.position.set(l.def.x, 0, l.def.z);
+      manifold.rotation.y = Math.atan2(l.def.dirX, l.def.dirZ);
+      this.levelGroup.add(manifold);
 
       // Subtle crisp translucent pressure puff ring at leak nozzle
       const hissMat = this.trackMat(
@@ -498,42 +604,88 @@ export class WorldBuilder {
       this.propaneVisuals.push({ group, bodyMat });
     }
 
-    // 11. Exit Hatch + Rotating Green Beacon
+    // 10b. Sparking High-Voltage Breaker Panels (Blender breaker-panel.glb + flickering arc light!)
+    for (const br of hazards.breakers) {
+      const g = this.models.clone('breaker-panel');
+      g.position.set(br.def.x, 0, br.def.z);
+      g.rotation.y = br.def.rotY;
+      this.levelGroup.add(g);
+      this.addContactShadow(br.def.x, br.def.z, 0.55);
+
+      const arcLight = new THREE.PointLight(0x38d9ff, 0, 5.2, 1.8);
+      arcLight.position.set(br.def.x, 1.25, br.def.z);
+      this.levelGroup.add(arcLight);
+      this.breakerVisuals.push({ light: arcLight, x: br.def.x, z: br.def.z });
+    }
+
+    // 11. Heavy Sliding Steel EXIT AIRLOCK Portal + Entry Airlock Bulkhead!
     const exitGroup = new THREE.Group();
     exitGroup.position.set(plan.exit.x, 0, plan.exit.z);
 
-    const pad = new THREE.Mesh(
-      this.trackGeo(new THREE.CylinderGeometry(plan.exit.radius, plan.exit.radius + 0.12, 0.08, 24)),
+    // Armored airlock entry threshold + hazard steel frame
+    const threshold = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(2.6, 0.08, 2.2)),
       this.mats.hazardStripe,
     );
-    pad.position.y = 0.04;
-    pad.receiveShadow = true;
-    exitGroup.add(pad);
+    threshold.position.y = 0.04;
+    threshold.receiveShadow = true;
+    exitGroup.add(threshold);
 
-    const ring = new THREE.Mesh(
-      this.trackGeo(new THREE.TorusGeometry(plan.exit.radius * 0.78, 0.08, 10, 24)),
-      this.mats.exitGlow,
-    );
-    ring.rotation.x = Math.PI * 0.5;
-    ring.position.y = 0.1;
-    exitGroup.add(ring);
+    // Heavy bulkhead portal frame (left/right jambs + overhead lintel)
+    const jambGeo = this.trackGeo(new THREE.BoxGeometry(0.32, 2.45, 0.55));
+    for (const jz of [-1.25, 1.25]) {
+      const jamb = new THREE.Mesh(jambGeo, this.mats.darkMetal);
+      jamb.position.set(1.05, 1.22, jz);
+      jamb.castShadow = true;
+      exitGroup.add(jamb);
+    }
+    const lintel = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.38, 0.35, 2.85)), this.mats.darkMetal);
+    lintel.position.set(1.05, 2.38, 0);
+    exitGroup.add(lintel);
 
+    // Twin sliding airlock exit blast leaves (slide apart cleanly as you approach!)
+    const leafL = new THREE.Group();
+    const glbExitL = this.models.clone('airlock-door');
+    glbExitL.scale.set(1.15, 1, 1);
+    glbExitL.rotation.y = Math.PI * 0.5;
+    leafL.add(glbExitL);
+    leafL.position.set(1.05, 0, -0.58);
+    exitGroup.add(leafL);
+
+    const leafR = new THREE.Group();
+    const glbExitR = this.models.clone('airlock-door');
+    glbExitR.scale.set(1.15, 1, 1);
+    glbExitR.rotation.y = Math.PI * 0.5;
+    leafR.add(glbExitR);
+    leafR.position.set(1.05, 0, 0.58);
+    exitGroup.add(leafR);
+
+    // Glowing green overhead airlock exit sign bar
     const beaconGroup = new THREE.Group();
-    beaconGroup.position.y = 1.65;
-    const beaconCore = new THREE.Mesh(
-      this.trackGeo(new THREE.OctahedronGeometry(0.32, 0)),
+    beaconGroup.position.set(0.82, 2.26, 0);
+    const signBar = new THREE.Mesh(
+      this.trackGeo(new THREE.BoxGeometry(0.16, 0.18, 1.45)),
       this.mats.exitGlow,
     );
-    beaconGroup.add(beaconCore);
+    beaconGroup.add(signBar);
     exitGroup.add(beaconGroup);
 
-    const exitLight = new THREE.PointLight(0x38f28b, 5.5, 8.5, 1.8);
-    exitLight.position.set(0, 1.8, 0);
+    const exitLight = new THREE.PointLight(0x38f28b, 0, 8.5, 1.6);
+    exitLight.position.set(0.4, 2.1, 0);
     exitGroup.add(exitLight);
 
     this.exitBeaconGroup = beaconGroup;
+    this.exitDoorLeafL = leafL;
+    this.exitDoorLeafR = leafR;
     this.exitLight = exitLight;
     this.levelGroup.add(exitGroup);
+
+    // Entry Airlock sealed steel bulkhead right behind spawn so you visibly emerged from one!
+    const entryDoor = this.models.clone('airlock-door');
+    entryDoor.scale.set(2.4, 1, 1);
+    entryDoor.rotation.y = Math.PI * 0.5;
+    entryDoor.position.set(-11.45, 0, plan.spawn.z);
+    this.levelGroup.add(entryDoor);
 
     // 12. Layered Industrial Prop Kit (crates, drums, workbenches, shelves, cones)
     for (const prop of plan.props) {
@@ -567,46 +719,10 @@ export class WorldBuilder {
 
     if (kind === 'crate') {
       this.addContactShadow(x, z, 0.72);
-      const inner = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(0.84, 0.84, 0.84)), this.mats.crateWood);
-      inner.position.y = 0.47;
-      inner.castShadow = true;
-      inner.receiveShadow = true;
-      g.add(inner);
-      // Heavy framed outer timber rails
-      const railGeo = this.trackGeo(new THREE.BoxGeometry(0.96, 0.11, 0.96));
-      for (const ry of [0.06, 0.88]) {
-        const rail = new THREE.Mesh(railGeo, this.mats.crateWood);
-        rail.position.y = ry;
-        rail.castShadow = true;
-        g.add(rail);
-      }
-      const cornerGeo = this.trackGeo(new THREE.BoxGeometry(0.11, 0.94, 0.11));
-      for (const cx of [-0.43, 0.43]) {
-        for (const cz of [-0.43, 0.43]) {
-          const post = new THREE.Mesh(cornerGeo, this.mats.crateWood);
-          post.position.set(cx, 0.47, cz);
-          post.castShadow = true;
-          g.add(post);
-        }
-      }
+      g.add(this.models.clone('crate'));
     } else if (kind === 'barrel') {
       this.addContactShadow(x, z, 0.56);
-      const drum = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.38, 0.38, 1.08, 18)), this.mats.barrelBlue);
-      drum.position.y = 0.54;
-      drum.castShadow = true;
-      drum.receiveShadow = true;
-      g.add(drum);
-      // Stamped double rolling ribs + top rim + bung cap
-      const ribGeo = this.trackGeo(new THREE.TorusGeometry(0.39, 0.028, 8, 18));
-      for (const ry of [0.05, 0.36, 0.72, 1.06]) {
-        const rib = new THREE.Mesh(ribGeo, this.mats.darkMetal);
-        rib.rotation.x = Math.PI * 0.5;
-        rib.position.y = ry;
-        g.add(rib);
-      }
-      const bung = new THREE.Mesh(this.trackGeo(new THREE.CylinderGeometry(0.05, 0.05, 0.06, 8)), this.mats.pipeBrass);
-      bung.position.set(0.16, 1.1, 0.08);
-      g.add(bung);
+      g.add(this.models.clone('oil-drum'));
     } else if (kind === 'workbench') {
       this.addContactShadow(x, z, 1.35, 0.72);
       const top = new THREE.Mesh(this.trackGeo(new THREE.BoxGeometry(2.2, 0.12, 0.95)), this.mats.crateWood);
@@ -685,20 +801,22 @@ export class WorldBuilder {
     elapsed: number,
     highlightPos?: { x: number; z: number } | null,
     fluid?: FluidSolver,
+    playerPos?: { x: number; z: number },
   ): void {
-    // Doors
+    // Pneumatic Sliding Steel Airlock Doors
     for (let i = 0; i < hazards.doors.length; i++) {
       const d = hazards.doors[i];
       const v = this.doorVisuals[i];
       if (!v) continue;
       if (d.blownOff) {
-        v.pivot.position.set(d.flyingX, d.flyingY, d.flyingZ);
-        v.pivot.rotation.set(d.flyingRotX, -d.flyingRotY, 0);
-        v.panel.position.set(0, 0, 0);
+        v.root.position.set(d.flyingX, d.flyingY, d.flyingZ);
+        v.root.rotation.set(d.flyingRotX, -d.flyingRotY, 0);
+        v.slab.position.set(0, 0, 0);
       } else {
-        v.pivot.position.set(d.def.hingeX, 0, d.def.hingeZ);
-        v.pivot.rotation.set(0, -d.angle, 0);
-        v.panel.position.set(d.def.width * 0.5, 1.03, 0);
+        v.root.position.set(d.def.hingeX, 0, d.def.hingeZ);
+        v.root.rotation.set(0, -d.def.closedAngle, 0);
+        // Slide smoothly along the wall track into the pocket!
+        v.slab.position.set(d.def.width * (0.5 - d.openProgress * 0.92), 0, 0);
       }
     }
 
@@ -779,13 +897,73 @@ export class WorldBuilder {
       }
     }
 
-    // Exit beacon spin — stays completely hidden until its room is actually opened!
+    // Sparking electrical breaker arc lights (strictly hidden behind closed rooms!)
+    for (let i = 0; i < hazards.breakers.length; i++) {
+      const br = hazards.breakers[i];
+      const bv = this.breakerVisuals[i];
+      if (!bv) continue;
+      const open = !fluid || fluid.isWorldPointVisible(bv.x, bv.z);
+      if (!open || !br.sparking) {
+        bv.light.intensity = 0;
+      } else {
+        const flash = br.justSparked ? 16 : Math.sin(elapsed * 47 + i * 5) > 0.72 ? 6.5 : 1.2;
+        bv.light.intensity = flash;
+      }
+    }
+
+    // Sliding Steel Exit Airlock — leaves smoothly part open as you approach!
     if (this.exitBeaconGroup && this.exitLight) {
       const exitVisible = !fluid || fluid.isWorldPointVisible(this.exitWorldPos.x, this.exitWorldPos.z);
       this.exitBeaconGroup.visible = exitVisible;
-      this.exitBeaconGroup.rotation.y = elapsed * 2.4;
-      this.exitBeaconGroup.position.y = 1.65 + Math.sin(elapsed * 3.5) * 0.14;
-      this.exitLight.intensity = exitVisible ? 5.2 + Math.sin(elapsed * 5) * 1.4 : 0;
+      this.exitLight.intensity = exitVisible ? 5.6 + Math.sin(elapsed * 5) * 1.2 : 0;
+
+      if (this.exitDoorLeafL && this.exitDoorLeafR && playerPos) {
+        const dist = Math.hypot(playerPos.x - this.exitWorldPos.x, playerPos.z - this.exitWorldPos.z);
+        const openAmt = exitVisible && dist < 3.6 ? THREE.MathUtils.clamp((3.6 - dist) / 2.2, 0, 1) : 0;
+        this.exitDoorLeafL.position.z = -0.58 - openAmt * 0.85;
+        this.exitDoorLeafR.position.z = 0.58 + openAmt * 0.85;
+      }
+    }
+
+    // 3D Room Fog-of-War Volumes & Practical Corner Sconces (strictly dark until door opens!)
+    // Sample a 3x3 grid of interior points so a baffle wall at the room center NEVER blocks room reveal!
+    for (let i = 0; i < this.roomVisuals.length; i++) {
+      const rv = this.roomVisuals[i];
+      let open = !fluid;
+      if (fluid) {
+        const dx = rv.def.w * 0.28;
+        const dz = rv.def.d * 0.28;
+        outer: for (let sx = -1; sx <= 1; sx++) {
+          for (let sz = -1; sz <= 1; sz++) {
+            if (fluid.isWorldPointVisible(rv.def.x + sx * dx, rv.def.z + sz * dz)) {
+              open = true;
+              break outer;
+            }
+          }
+        }
+      }
+      const targetOp = open ? 0 : 1;
+      rv.opacity += (targetOp - rv.opacity) * 0.18;
+      if (rv.opacity < 0.015) {
+        rv.opacity = 0;
+        rv.shroudMesh.visible = false;
+      } else {
+        rv.shroudMesh.visible = true;
+        rv.shroudMat.opacity = rv.opacity;
+      }
+
+      if (rv.light && rv.bulbMat) {
+        if (!open) {
+          rv.light.intensity = 0;
+          rv.bulbMat.emissiveIntensity = 0;
+        } else {
+          const flick = rv.def.light?.flicker
+            ? 0.85 + Math.sin(elapsed * 19 + i * 3) * 0.08 + (Math.sin(elapsed * 53 + i) > 0.94 ? -0.35 : 0)
+            : 1.0;
+          rv.light.intensity = rv.baseIntensity * Math.max(0.2, flick) * (1 - rv.opacity);
+          rv.bulbMat.emissiveIntensity = 2.8 * Math.max(0.2, flick);
+        }
+      }
     }
   }
 
@@ -803,7 +981,11 @@ export class WorldBuilder {
     this.boilerVisuals = [];
     this.flourVisuals = [];
     this.propaneVisuals = [];
+    this.breakerVisuals = [];
+    this.roomVisuals = [];
     this.exitBeaconGroup = null;
+    this.exitDoorLeafL = null;
+    this.exitDoorLeafR = null;
     this.exitLight = null;
     this.interactRing = null;
   }

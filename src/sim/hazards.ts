@@ -1,5 +1,6 @@
 import type {
   BoilerDef,
+  BreakerDef,
   DoorDef,
   DuctLinkDef,
   FanDef,
@@ -9,17 +10,17 @@ import type {
   PropaneDef,
   PuddleDef,
   Vec2,
+  WallRect,
 } from '../core/types';
 import type { SeededRng } from '../core/rng';
 import { hasLineOfSight, resolveCircleWorldCollision, type DoorColliderSegment } from '../level/collision';
-import type { WallRect } from '../core/types';
 import type { FluidSolver } from './fluid-solver';
 
 export interface DoorState {
   def: DoorDef;
-  angle: number;
-  targetAngle: number;
-  angularVel: number;
+  /** 0 = sealed closed, 1 = slid fully open along wall track */
+  openProgress: number;
+  slideVel: number;
   isOpen: boolean;
   blownOff: boolean;
   flyingX: number;
@@ -32,6 +33,13 @@ export interface DoorState {
   flyingRotX: number;
   flyingSpinY: number;
   flyingSpinX: number;
+}
+
+export interface BreakerState {
+  def: BreakerDef;
+  sparking: boolean;
+  sparkTimer: number;
+  justSparked: boolean;
 }
 
 export interface FanState {
@@ -83,6 +91,7 @@ export interface HazardEvents {
   flourBurst: Vec2 | null;
   propaneIgnited: boolean;
   propaneExploded: Vec2 | null;
+  breakerSparked: boolean;
 }
 
 export class HazardSystem {
@@ -94,18 +103,17 @@ export class HazardSystem {
   boilers: BoilerState[] = [];
   flourSacks: FlourSackState[] = [];
   propaneTanks: PropaneState[] = [];
+  breakers: BreakerState[] = [];
 
   readonly doorColliders: DoorColliderSegment[] = [];
 
   loadFloorplan(plan: FloorplanDef): void {
     this.doors = plan.doors.map((def) => {
       const isOpen = Boolean(def.initiallyOpen);
-      const angle = isOpen ? def.openAngle : def.closedAngle;
       return {
         def,
-        angle,
-        targetAngle: angle,
-        angularVel: 0,
+        openProgress: isOpen ? 1 : 0,
+        slideVel: 0,
         isOpen,
         blownOff: false,
         flyingX: def.hingeX,
@@ -114,7 +122,7 @@ export class HazardSystem {
         flyingVx: 0,
         flyingVy: 0,
         flyingVz: 0,
-        flyingRotY: angle,
+        flyingRotY: def.closedAngle,
         flyingRotX: 0,
         flyingSpinY: 0,
         flyingSpinX: 0,
@@ -151,6 +159,12 @@ export class HazardSystem {
       rocketTimer: 0,
       exploded: false,
     }));
+    this.breakers = plan.breakers.map((def) => ({
+      def,
+      sparking: def.initiallySparking,
+      sparkTimer: 0.5,
+      justSparked: false,
+    }));
 
     this.doorColliders.length = 0;
     for (let i = 0; i < this.doors.length; i++) {
@@ -159,9 +173,17 @@ export class HazardSystem {
     this.syncDoorColliders();
   }
 
+  private getDoorCenter(d: DoorState): { x: number; z: number } {
+    const dirX = Math.cos(d.def.closedAngle);
+    const dirZ = Math.sin(d.def.closedAngle);
+    return {
+      x: d.def.hingeX + dirX * d.def.width * 0.5,
+      z: d.def.hingeZ + dirZ * d.def.width * 0.5,
+    };
+  }
+
   /**
-   * Wall-checked, nearest-first interaction for doors, fan switches, and leak valves.
-   * Opening a door into a gas-filled room unleashes a pressurized doorway back-blast gust!
+   * Wall-checked, nearest-first interaction for sliding airlocks, fan switches, valves & breakers.
    */
   tryInteract(
     playerX: number,
@@ -176,43 +198,56 @@ export class HazardSystem {
     for (let i = 0; i < this.doors.length; i++) {
       const d = this.doors[i];
       if (d.blownOff) continue;
-      const midX = d.def.hingeX + Math.cos(d.angle) * d.def.width * 0.5;
-      const midZ = d.def.hingeZ + Math.sin(d.angle) * d.def.width * 0.5;
-      const dist = Math.hypot(playerX - midX, playerZ - midZ);
-      if (dist <= reachRadius + 0.95 && hasLineOfSight(playerX, playerZ, midX, midZ, walls, [])) {
+      const mid = this.getDoorCenter(d);
+      const dist = Math.hypot(playerX - mid.x, playerZ - mid.z);
+      if (dist <= reachRadius + 1.05 && hasLineOfSight(playerX, playerZ, mid.x, mid.z, walls, [])) {
         candidates.push({
           dist,
           run: () => {
             const wasClosed = !d.isOpen;
             d.isOpen = !d.isOpen;
-            d.targetAngle = d.isOpen ? d.def.openAngle : d.def.closedAngle;
-            d.angularVel = (d.targetAngle - d.angle) * 7.5;
 
             let doorBackblast = false;
             if (wasClosed) {
-              // Check gas pressure on the FAR side of the doorway: if rich, surge fumes out toward the player!
-              const toDoorX = midX - playerX;
-              const toDoorZ = midZ - playerZ;
+              const toDoorX = mid.x - playerX;
+              const toDoorZ = mid.z - playerZ;
               const len = Math.max(0.1, Math.hypot(toDoorX, toDoorZ));
-              const farX = midX + (toDoorX / len) * 1.45;
-              const farZ = midZ + (toDoorZ / len) * 1.45;
+              const farX = mid.x + (toDoorX / len) * 1.45;
+              const farZ = mid.z + (toDoorZ / len) * 1.45;
               const farProbe = fluid.probe(farX, farZ);
               if (farProbe.fuel > 0.24) {
                 doorBackblast = true;
-                const pushX = -(toDoorX / len) * 14.5;
-                const pushZ = -(toDoorZ / len) * 14.5;
-                fluid.injectImpulse(midX, midZ, 2.3, pushX, pushZ);
-                fluid.injectFuel(midX - (toDoorX / len) * 0.65, midZ - (toDoorZ / len) * 0.65, 1.4, farProbe.fuel * 0.42);
+                const pushX = -(toDoorX / len) * 14.0;
+                const pushZ = -(toDoorZ / len) * 14.0;
+                fluid.injectImpulse(mid.x, mid.z, 2.3, pushX, pushZ);
+                fluid.injectFuel(mid.x - (toDoorX / len) * 0.65, mid.z - (toDoorZ / len) * 0.65, 1.4, farProbe.fuel * 0.38);
               }
             }
 
             return {
               label: doorBackblast
-                ? 'BACK-BLAST! GAS SURGING OUT THE DOORWAY!'
+                ? 'AIRLOCK BACK-BLAST! FUMES SURGING OUT!'
                 : d.isOpen
-                  ? 'DOOR SLAMMED OPEN!'
-                  : 'DOOR SLAMMED SHUT!',
+                  ? 'AIRLOCK SLIDING OPEN'
+                  : 'AIRLOCK SEALING SHUT',
               events: { doorSlammed: true, doorBackblast },
+            };
+          },
+        });
+      }
+    }
+
+    for (let i = 0; i < this.breakers.length; i++) {
+      const b = this.breakers[i];
+      const dist = Math.hypot(playerX - b.def.x, playerZ - b.def.z);
+      if (dist <= reachRadius + 0.75 && hasLineOfSight(playerX, playerZ, b.def.x, b.def.z, walls, this.doorColliders)) {
+        candidates.push({
+          dist,
+          run: () => {
+            b.sparking = !b.sparking;
+            return {
+              label: b.sparking ? 'BREAKER ARCS LIVE!' : 'BREAKER KILLED — NO SPARKS!',
+              events: { fanToggled: true },
             };
           },
         });
@@ -270,14 +305,29 @@ export class HazardSystem {
     for (let i = 0; i < this.doors.length; i++) {
       const d = this.doors[i];
       if (d.blownOff) continue;
-      const midX = d.def.hingeX + Math.cos(d.angle) * d.def.width * 0.5;
-      const midZ = d.def.hingeZ + Math.sin(d.angle) * d.def.width * 0.5;
-      const dist = Math.hypot(wx - midX, wz - midZ);
-      if (dist < 2.45 && (!best || dist < best.dist) && hasLineOfSight(wx, wz, midX, midZ, walls, [])) {
+      const mid = this.getDoorCenter(d);
+      const dist = Math.hypot(wx - mid.x, wz - mid.z);
+      if (dist < 2.55 && (!best || dist < best.dist) && hasLineOfSight(wx, wz, mid.x, mid.z, walls, [])) {
         best = {
-          x: midX,
-          z: midZ,
-          hint: d.isOpen ? 'LMB — SLAM DOOR SHUT' : 'LMB — OPEN DOOR (SNIFF FIRST!)',
+          x: mid.x,
+          z: mid.z,
+          hint: d.isOpen ? 'LMB — SEAL AIRLOCK SHUT' : 'LMB — SLIDE AIRLOCK OPEN',
+          dist,
+        };
+      }
+    }
+    for (let i = 0; i < this.breakers.length; i++) {
+      const b = this.breakers[i];
+      const dist = Math.hypot(wx - b.def.x, wz - b.def.z);
+      if (
+        dist < 2.25 &&
+        (!best || dist < best.dist) &&
+        hasLineOfSight(wx, wz, b.def.x, b.def.z, walls, this.doorColliders)
+      ) {
+        best = {
+          x: b.def.x,
+          z: b.def.z,
+          hint: b.sparking ? 'LMB — KILL SPARKING BREAKER' : 'BREAKER KILLED (SAFE)',
           dist,
         };
       }
@@ -329,25 +379,24 @@ export class HazardSystem {
     for (let i = 0; i < this.doors.length; i++) {
       const d = this.doors[i];
       if (d.blownOff) continue;
-      const midX = d.def.hingeX + Math.cos(d.angle) * d.def.width * 0.5;
-      const midZ = d.def.hingeZ + Math.sin(d.angle) * d.def.width * 0.5;
-      const dx = midX - bx;
-      const dz = midZ - bz;
+      const mid = this.getDoorCenter(d);
+      const dx = mid.x - bx;
+      const dz = mid.z - bz;
       const dist = Math.hypot(dx, dz);
-      if (dist < 4.6 && intensity > 7.5) {
+      if (dist < 4.4 && intensity > 8.5) {
         d.blownOff = true;
         doorBlown = true;
         const nx = dx / Math.max(0.2, dist);
         const nz = dz / Math.max(0.2, dist);
-        d.flyingX = midX;
+        d.flyingX = mid.x;
         d.flyingY = 1.1;
-        d.flyingZ = midZ;
-        d.flyingVx = nx * (9 + rng.range(2, 6));
-        d.flyingVy = rng.range(4.5, 7.5);
-        d.flyingVz = nz * (9 + rng.range(2, 6));
-        d.flyingRotY = d.angle;
-        d.flyingSpinY = rng.signed() * 11;
-        d.flyingSpinX = rng.signed() * 7;
+        d.flyingZ = mid.z;
+        d.flyingVx = nx * (8.5 + rng.range(2, 5));
+        d.flyingVy = rng.range(4.2, 7.0);
+        d.flyingVz = nz * (8.5 + rng.range(2, 5));
+        d.flyingRotY = d.def.closedAngle;
+        d.flyingSpinY = rng.signed() * 10;
+        d.flyingSpinX = rng.signed() * 6;
       }
     }
 
@@ -398,9 +447,10 @@ export class HazardSystem {
       flourBurst: null,
       propaneIgnited: false,
       propaneExploded: null,
+      breakerSparked: false,
     };
 
-    // 1. Update doors & stamp into dynamic fluid obstacle mask
+    // 1. Update pneumatic SLIDING STEEL AIRLOCK DOORS (smooth slide along wall plane!)
     fluid.beginDynamicSolids();
     for (let i = 0; i < this.doors.length; i++) {
       const d = this.doors[i];
@@ -422,21 +472,26 @@ export class HazardSystem {
         continue;
       }
 
-      const diff = d.targetAngle - d.angle;
-      d.angularVel += diff * 46 * dt;
-      d.angularVel *= Math.exp(-dt * 9.5);
-      d.angle += d.angularVel * dt;
+      const target = d.isOpen ? 1 : 0;
+      const prev = d.openProgress;
+      const slideRate = 2.6;
+      if (d.openProgress < target) {
+        d.openProgress = Math.min(target, d.openProgress + slideRate * dt);
+      } else if (d.openProgress > target) {
+        d.openProgress = Math.max(target, d.openProgress - slideRate * dt);
+      }
+      d.slideVel = (d.openProgress - prev) / Math.max(0.001, dt);
 
-      const x0 = d.def.hingeX;
-      const z0 = d.def.hingeZ;
-      const x1 = x0 + Math.cos(d.angle) * d.def.width;
-      const z1 = z0 + Math.sin(d.angle) * d.def.width;
-
-      // Tangential sweep velocity at tip
-      const sweepSpeed = d.angularVel * d.def.width * 1.45;
-      const sweepVx = -Math.sin(d.angle) * sweepSpeed;
-      const sweepVz = Math.cos(d.angle) * sweepSpeed;
-      fluid.stampDoorSegment(x0, z0, x1, z1, sweepVx, sweepVz);
+      if (d.openProgress < 0.82) {
+        const dirX = Math.cos(d.def.closedAngle);
+        const dirZ = Math.sin(d.def.closedAngle);
+        const remainFrac = 1 - d.openProgress;
+        const x0 = d.def.hingeX;
+        const z0 = d.def.hingeZ;
+        const x1 = x0 + dirX * d.def.width * remainFrac;
+        const z1 = z0 + dirZ * d.def.width * remainFrac;
+        fluid.stampDoorSegment(x0, z0, x1, z1, dirX * d.slideVel * 1.4, dirZ * d.slideVel * 1.4);
+      }
     }
     this.syncDoorColliders();
 
@@ -606,18 +661,56 @@ export class HazardSystem {
       }
     }
 
+    // 8. Sparking High-Voltage Breaker Panels
+    for (let i = 0; i < this.breakers.length; i++) {
+      const b = this.breakers[i];
+      b.justSparked = false;
+      if (!b.sparking) continue;
+      b.sparkTimer -= dt;
+      if (b.sparkTimer <= 0) {
+        b.sparkTimer = rng.range(0.55, 1.45);
+        b.justSparked = true;
+        events.breakerSparked = true;
+        const probe = fluid.probe(b.def.x, b.def.z);
+        if (probe.lelRatio >= 0.75) {
+          fluid.injectHeat(
+            b.def.x,
+            b.def.z,
+            0.95,
+            2.1,
+            'Sparking Breaker Panel',
+            'Gasoline fumes drifted straight into an exposed live electrical panel',
+          );
+        }
+      }
+    }
+
     return events;
+  }
+
+  checkElectrocution(wx: number, wz: number): boolean {
+    for (let i = 0; i < this.breakers.length; i++) {
+      const b = this.breakers[i];
+      if (!b.sparking) continue;
+      if (Math.hypot(wx - b.def.x, wz - b.def.z) < 0.85) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private syncDoorColliders(): void {
     for (let i = 0; i < this.doors.length; i++) {
       const d = this.doors[i];
       const seg = this.doorColliders[i];
-      seg.active = !d.blownOff;
+      seg.active = !d.blownOff && d.openProgress < 0.82;
+      const dirX = Math.cos(d.def.closedAngle);
+      const dirZ = Math.sin(d.def.closedAngle);
+      const remainFrac = 1 - d.openProgress;
       seg.x0 = d.def.hingeX;
       seg.z0 = d.def.hingeZ;
-      seg.x1 = d.def.hingeX + Math.cos(d.angle) * d.def.width;
-      seg.z1 = d.def.hingeZ + Math.sin(d.angle) * d.def.width;
+      seg.x1 = d.def.hingeX + dirX * d.def.width * remainFrac;
+      seg.z1 = d.def.hingeZ + dirZ * d.def.width * remainFrac;
     }
   }
 }

@@ -7,6 +7,7 @@ import {
   length,
   mix,
   mrt,
+  nodeObject,
   normalView,
   output,
   pass,
@@ -18,6 +19,7 @@ import {
   vec4,
 } from 'three/tsl';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
+import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
@@ -88,16 +90,22 @@ export async function createWebGPUContext(
   const scenePassNormal = scenePass.getTextureNode('normal');
   const scenePassDepth = scenePass.getTextureNode('depth');
 
-  // Real-time WebGPU GTAO: rich crevice & base darkening on walls, doors, crates & characters
+  // Real-time WebGPU GTAO + Denoise (eliminates patchy wall noise while keeping crisp crevice AO!)
   const aoPass = ao(scenePassDepth, scenePassNormal, camera);
   aoPass.resolutionScale = 0.5;
-  aoPass.radius.value = 0.85;
-  aoPass.scale.value = 1.35;
-  aoPass.thickness.value = 1.1;
-  aoPass.samples.value = 12;
+  aoPass.radius.value = 0.65;
+  aoPass.scale.value = 1.15;
+  aoPass.thickness.value = 1.0;
+  aoPass.samples.value = 16;
 
-  const aoFactor = aoPass.getTextureNode().r;
-  const occludedColor = vec4(scenePassColor.rgb.mul(mix(float(0.32), float(1.0), aoFactor)), scenePassColor.a);
+  const denoisePass = denoise(aoPass.getTextureNode(), scenePassDepth, scenePassNormal, camera);
+  denoisePass.radius.value = 4;
+  denoisePass.lumaPhi.value = 5;
+  denoisePass.depthPhi.value = 4;
+  denoisePass.normalPhi.value = 4;
+
+  const aoFactor = (nodeObject(denoisePass) as unknown as { r: ReturnType<typeof float> }).r;
+  const occludedColor = vec4(scenePassColor.rgb.mul(mix(float(0.42), float(1.0), aoFactor)), scenePassColor.a);
 
   const bloomPass = bloom(occludedColor, 0.42, 0.32, 0.76);
 

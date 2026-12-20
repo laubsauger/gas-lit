@@ -184,28 +184,67 @@ export class SoundEngine {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
 
+    // Pneumatic hydraulic sliding airlock hiss + heavy latch clunk
+    const whoosh = this.ctx.createBufferSource();
+    whoosh.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1600 * rng.range(0.92, 1.08), now);
+    bp.frequency.exponentialRampToValueAtTime(420, now + 0.32);
+    bp.Q.value = 1.8;
+    const wg = this.ctx.createGain();
+    wg.gain.setValueAtTime(0.001, now);
+    wg.gain.linearRampToValueAtTime(0.24, now + 0.04);
+    wg.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    whoosh.connect(bp).connect(wg).connect(this.masterGain);
+    whoosh.start(now);
+    whoosh.stop(now + 0.36);
+
+    const clunk = this.ctx.createOscillator();
+    const cg = this.ctx.createGain();
+    clunk.type = 'triangle';
+    clunk.frequency.setValueAtTime(135, now + 0.02);
+    clunk.frequency.exponentialRampToValueAtTime(38, now + 0.2);
+    cg.gain.setValueAtTime(0.32, now + 0.02);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    clunk.connect(cg).connect(this.masterGain);
+    clunk.start(now + 0.02);
+    clunk.stop(now + 0.24);
+  }
+
+  playElectricZap(rng: SeededRng): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(165 * rng.range(0.92, 1.08), now);
-    osc.frequency.exponentialRampToValueAtTime(42, now + 0.16);
-    g.gain.setValueAtTime(0.36, now);
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(110 * rng.range(0.9, 1.15), now);
+    osc.frequency.linearRampToValueAtTime(640, now + 0.06);
+    osc.frequency.linearRampToValueAtTime(95, now + 0.16);
+    g.gain.setValueAtTime(0.26, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
     osc.connect(g).connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.2);
+  }
 
-    const whoosh = this.ctx.createBufferSource();
-    whoosh.buffer = this.noiseBuffer;
-    const lp = this.ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 650;
-    const wg = this.ctx.createGain();
-    wg.gain.setValueAtTime(0.16, now);
-    wg.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-    whoosh.connect(lp).connect(wg).connect(this.masterGain);
-    whoosh.start(now);
-    whoosh.stop(now + 0.19);
+  playCough(rng: SeededRng): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(620 * rng.range(0.9, 1.1), now);
+    bp.frequency.exponentialRampToValueAtTime(260, now + 0.16);
+    bp.Q.value = 2.8;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.28, now + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    src.connect(bp).connect(g).connect(this.masterGain);
+    src.start(now);
+    src.stop(now + 0.2);
   }
 
   playSwitchSnap(on: boolean): void {

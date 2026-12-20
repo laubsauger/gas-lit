@@ -16,6 +16,32 @@ export const FLOORPLANS: readonly FloorplanDef[] = [
       { x: -10.3, z: 2.8 },
     ],
     exit: { x: 9.6, z: -4.4, radius: 1.5 },
+    rooms: [
+      {
+        id: 'garage-entry',
+        x: -8.0,
+        z: 0,
+        w: 7.2,
+        d: 15.0,
+        light: { x: -9.6, z: -6.9, color: 0xffb366, intensity: 4.2, distance: 6.2, flicker: true },
+      },
+      {
+        id: 'garage-center',
+        x: 0.1,
+        z: 0,
+        w: 8.1,
+        d: 15.0,
+        light: { x: 2.2, z: -6.9, color: 0x8ad8ff, intensity: 5.0, distance: 7.2, flicker: true },
+      },
+      {
+        id: 'garage-exit',
+        x: 8.1,
+        z: 0,
+        w: 6.9,
+        d: 15.0,
+        light: { x: 10.6, z: 4.8, color: 0xff6b4a, intensity: 3.8, distance: 6.0, flicker: false },
+      },
+    ],
     walls: [
       // Perimeter walls
       { x: 0, z: -7.75, w: 24, d: 0.5 },
@@ -102,6 +128,9 @@ export const FLOORPLANS: readonly FloorplanDef[] = [
     boilers: [],
     flourSacks: [],
     propaneTanks: [],
+    breakers: [
+      { id: 'breaker-garage-1', x: 3.9, z: 3.8, rotY: -Math.PI * 0.5, initiallySparking: true },
+    ],
     props: [
       { kind: 'workbench', x: -9.6, z: -5.4, rotY: 0 },
       { kind: 'barrel', x: -6.4, z: -5.2 },
@@ -130,6 +159,47 @@ export const FLOORPLANS: readonly FloorplanDef[] = [
       { x: -10.3, z: -3.7 },
     ],
     exit: { x: 9.7, z: 5.2, radius: 1.5 },
+    rooms: [
+      {
+        id: 'base-nw',
+        x: -7.4,
+        z: -3.6,
+        w: 8.2,
+        d: 7.6,
+        light: { x: -10.8, z: -6.6, color: 0xffaa55, intensity: 4.0, distance: 6.0, flicker: true },
+      },
+      {
+        id: 'base-sw',
+        x: -7.4,
+        z: 4.1,
+        w: 8.2,
+        d: 6.9,
+        light: { x: -10.5, z: 6.6, color: 0xff5a3d, intensity: 3.5, distance: 5.8, flicker: true },
+      },
+      {
+        id: 'base-center',
+        x: 0.5,
+        z: 0,
+        w: 6.5,
+        d: 15.0,
+        light: { x: 1.2, z: -6.9, color: 0x8cd6ff, intensity: 4.8, distance: 7.0, flicker: true },
+      },
+      {
+        id: 'base-ne',
+        x: 7.9,
+        z: -4.0,
+        w: 7.2,
+        d: 6.8,
+      },
+      {
+        id: 'base-se',
+        x: 7.9,
+        z: 3.7,
+        w: 7.2,
+        d: 7.6,
+        light: { x: 10.8, z: 1.4, color: 0xff6b4a, intensity: 3.8, distance: 6.2, flicker: false },
+      },
+    ],
     walls: [
       { x: 0, z: -7.75, w: 24, d: 0.5 },
       { x: 0, z: 7.75, w: 24, d: 0.5 },
@@ -228,6 +298,9 @@ export const FLOORPLANS: readonly FloorplanDef[] = [
     propaneTanks: [
       { id: 'prop-b2', x: 8.2, z: 1.4 },
     ],
+    breakers: [
+      { id: 'breaker-b1', x: 3.5, z: -2.8, rotY: -Math.PI * 0.5, initiallySparking: true },
+    ],
     props: [
       { kind: 'barrel', x: -10.3, z: -1.2 },
       { kind: 'barrel', x: -9.4, z: -1.1 },
@@ -254,6 +327,39 @@ export const FLOORPLANS: readonly FloorplanDef[] = [
       { x: -8.8, z: -1.3 },
     ],
     exit: { x: 9.8, z: 0.0, radius: 1.55 },
+    rooms: [
+      {
+        id: 'vault-entry',
+        x: -8.6,
+        z: 0,
+        w: 5.8,
+        d: 15.0,
+        light: { x: -10.6, z: -5.8, color: 0xffb366, intensity: 4.2, distance: 6.0, flicker: true },
+      },
+      {
+        id: 'vault-mid1',
+        x: -2.75,
+        z: 0,
+        w: 5.0,
+        d: 15.0,
+        light: { x: -2.8, z: 6.8, color: 0x88d4ff, intensity: 4.5, distance: 6.8, flicker: true },
+      },
+      {
+        id: 'vault-mid2',
+        x: 2.75,
+        z: 0,
+        w: 5.0,
+        d: 15.0,
+        light: { x: 2.8, z: -6.8, color: 0xff6b4a, intensity: 4.5, distance: 6.8, flicker: true },
+      },
+      {
+        id: 'vault-exit',
+        x: 8.6,
+        z: 0,
+        w: 5.8,
+        d: 15.0,
+      },
+    ],
     walls: [
       { x: 0, z: -7.75, w: 24, d: 0.5 },
       { x: 0, z: 7.75, w: 24, d: 0.5 },
@@ -376,6 +482,10 @@ export const FLOORPLANS: readonly FloorplanDef[] = [
       { id: 'prop-v1', x: -1.9, z: 2.8 },
       { id: 'prop-v2', x: 3.2, z: -4.4 },
       { id: 'prop-v3', x: 8.3, z: 1.9 },
+    ],
+    breakers: [
+      { id: 'breaker-v1', x: -0.5, z: 3.6, rotY: -Math.PI * 0.5, initiallySparking: true },
+      { id: 'breaker-v2', x: 5.0, z: -3.2, rotY: -Math.PI * 0.5, initiallySparking: true },
     ],
     props: [
       { kind: 'crate', x: -9.8, z: -5.8, rotY: 0.15 },

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MeshPhysicalNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
-import { color, cos, float, mix, sin, time, uv, vec3 } from 'three/tsl';
+import { color, cos, float, mix, reflector, sin, time, uv, vec3 } from 'three/tsl';
 
 export interface MaterialLibrary {
   floor: MeshStandardNodeMaterial;
@@ -20,6 +20,8 @@ export interface MaterialLibrary {
   barrelBlue: MeshStandardNodeMaterial;
   coneOrange: MeshStandardNodeMaterial;
   puddleGas: MeshPhysicalNodeMaterial;
+  puddleReflectorTarget: THREE.Object3D;
+  rustedSteelTexture: THREE.Texture;
   exitGlow: MeshStandardNodeMaterial;
   goreGloss: MeshPhysicalNodeMaterial;
   boneClean: MeshStandardNodeMaterial;
@@ -53,6 +55,23 @@ function makeCanvasTexture(
 
 export function createMaterialLibrary(): MaterialLibrary {
   const textures: THREE.Texture[] = [];
+  const texLoader = new THREE.TextureLoader();
+
+  const loadPbrTex = (url: string, repX: number, repY: number, srgb = true): THREE.Texture => {
+    const t = texLoader.load(url);
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(repX, repY);
+    t.anisotropy = 16;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    textures.push(t);
+    return t;
+  };
+
+  // Concept-A/B weathered photorealistic PBR textures!
+  const floorPhotoTex = loadPbrTex('./textures/concrete_floor.jpg', 6, 4, true);
+  const wallPhotoTex = loadPbrTex('./textures/concrete_wall.jpg', 3, 1, true);
+  const rustedSteelTex = loadPbrTex('./textures/rusted_steel.jpg', 1, 1, true);
 
   // 1. Industrial concrete tile floor with grout lines & subtle grime
   const floorColorTex = makeCanvasTexture(
@@ -318,56 +337,66 @@ export function createMaterialLibrary(): MaterialLibrary {
   );
   textures.push(burlapTex);
 
-  // Realistic dark glossy gasoline slick with subtle oil-film sheen (not a neon rainbow disc!)
+  // REAL-TIME WEBGPU PLANAR MIRROR REFLECTION on organic wet gasoline spills (matches Concept A!)
+  const puddleReflection = reflector({ resolutionScale: 0.5, bounces: false });
+  puddleReflection.target.rotateX(-Math.PI * 0.5);
+  puddleReflection.target.position.y = 0.015;
+
   const puddleGas = new MeshPhysicalNodeMaterial({
-    roughness: 0.07,
-    metalness: 0.28,
+    roughness: 0.04,
+    metalness: 0.25,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.05,
+    clearcoatRoughness: 0.03,
     transparent: true,
-    opacity: 0.84,
+    opacity: 0.88,
     depthWrite: false,
   });
   const pUv = uv();
-  const ripple = sin(pUv.x.mul(10.0).add(time.mul(0.8))).mul(cos(pUv.y.mul(9.0).sub(time.mul(0.6))));
-  const oilR = sin(ripple.mul(3.2).add(time.mul(0.4))).mul(0.5).add(0.5);
-  const oilG = sin(ripple.mul(3.2).add(time.mul(0.4)).add(2.0)).mul(0.5).add(0.5);
-  const oilB = sin(ripple.mul(3.2).add(time.mul(0.4)).add(4.0)).mul(0.5).add(0.5);
-  const darkBase = color(0x0c0f14);
-  const iridTint = vec3(oilR.mul(0.28), oilG.mul(0.32), oilB.mul(0.4));
-  puddleGas.colorNode = mix(darkBase, iridTint, float(0.24));
-  puddleGas.emissiveNode = iridTint.mul(0.03);
+  const ripple = sin(pUv.x.mul(7.0).add(time.mul(0.45))).mul(cos(pUv.y.mul(6.5).sub(time.mul(0.35))));
+  const oilR = sin(ripple.mul(2.4).add(time.mul(0.25))).mul(0.5).add(0.5);
+  const oilG = sin(ripple.mul(2.4).add(time.mul(0.25)).add(1.8)).mul(0.5).add(0.5);
+  const oilB = sin(ripple.mul(2.4).add(time.mul(0.25)).add(3.6)).mul(0.5).add(0.5);
+  const darkBase = color(0x05070a);
+  const subtleOil = vec3(oilR.mul(0.11), oilG.mul(0.13), oilB.mul(0.18));
+  const oilBase = mix(darkBase, subtleOil, float(0.08));
+  // Blend real-time planar mirror reflections right into the dark glossy gasoline surface!
+  puddleGas.colorNode = mix(oilBase, puddleReflection.rgb, float(0.68));
+  puddleGas.emissiveNode = puddleReflection.rgb.mul(0.18);
 
   const materials = {
     floor: new MeshStandardNodeMaterial({
-      map: floorColorTex,
-      bumpMap: floorBumpTex,
-      bumpScale: 0.055,
+      map: floorPhotoTex,
+      bumpMap: floorPhotoTex,
+      bumpScale: 0.065,
       roughnessMap: floorRoughTex,
-      roughness: 0.85,
-      metalness: 0.16,
+      roughness: 0.82,
+      metalness: 0.14,
     }),
     wallBody: new MeshStandardNodeMaterial({
-      map: wallTex,
-      bumpMap: wallTex,
-      bumpScale: 0.03,
-      roughness: 0.68,
-      metalness: 0.18,
-    }),
-    wallTop: new MeshStandardNodeMaterial({
-      color: 0x16191f,
-      roughness: 0.9,
+      map: wallPhotoTex,
+      bumpMap: wallPhotoTex,
+      bumpScale: 0.055,
+      roughness: 0.78,
       metalness: 0.1,
     }),
+    wallTop: new MeshStandardNodeMaterial({
+      map: floorPhotoTex,
+      color: 0x3b3d3e,
+      roughness: 0.92,
+      metalness: 0.08,
+    }),
     wallTrim: new MeshStandardNodeMaterial({
-      color: 0x22262e,
-      roughness: 0.6,
-      metalness: 0.35,
+      map: rustedSteelTex,
+      color: 0x4b5159,
+      roughness: 0.62,
+      metalness: 0.55,
     }),
     doorSteel: new MeshStandardNodeMaterial({
-      color: 0xc97b28,
-      roughness: 0.45,
-      metalness: 0.55,
+      map: rustedSteelTex,
+      bumpMap: rustedSteelTex,
+      bumpScale: 0.04,
+      roughness: 0.48,
+      metalness: 0.72,
     }),
     hazardStripe: new MeshStandardNodeMaterial({
       map: hazardTex,
@@ -375,8 +404,9 @@ export function createMaterialLibrary(): MaterialLibrary {
       metalness: 0.15,
     }),
     darkMetal: new MeshStandardNodeMaterial({
-      color: 0x2c323c,
-      roughness: 0.42,
+      map: rustedSteelTex,
+      color: 0x626a74,
+      roughness: 0.46,
       metalness: 0.78,
     }),
     pipeBrass: new MeshStandardNodeMaterial({
@@ -470,6 +500,8 @@ export function createMaterialLibrary(): MaterialLibrary {
 
   return {
     ...materials,
+    puddleReflectorTarget: puddleReflection.target,
+    rustedSteelTexture: rustedSteelTex,
     dispose(): void {
       for (const t of textures) t.dispose();
       Object.values(materials).forEach((m) => m.dispose());

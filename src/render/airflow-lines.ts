@@ -12,17 +12,25 @@ interface StreamSeed {
   phase: number;
 }
 
+interface DustMote {
+  x: number;
+  y: number;
+  z: number;
+  life: number;
+  maxLife: number;
+}
+
 /**
- * Curved, hairline-tapered multi-segment fluid streamline ribbons!
- * Instead of chunky straight sticks, each ribbon integrates 10 curved points along
- * the live Navier-Stokes velocity field so airflow genuinely bends around corners,
- * swirls into exhaust fans, and curls through open doorways.
+ * Silky, 3-pass Laplacian-smoothed curved airflow wisps + drifting lit dust motes!
+ *  - Soft atmospheric translucency (no stark white bent wires!)
+ *  - Smooth continuous S-curves following real Navier-Stokes vortices, fans & doorways
+ *  - Drifting dust motes illuminated subtly near the player's matchstick so air feels alive
  */
 export class AirflowLinesSystem {
   readonly group = new THREE.Group();
 
-  private readonly ribbonCount = 68;
-  private readonly segs = 10; // 11 points -> 22 vertices per curved ribbon
+  private readonly ribbonCount = 56;
+  private readonly segs = 14; // 15 smoothed points per graceful curve
   private readonly seeds: StreamSeed[] = [];
 
   private readonly positions: Float32Array;
@@ -31,13 +39,22 @@ export class AirflowLinesSystem {
   private readonly mat: MeshBasicNodeMaterial;
   private readonly mesh: THREE.Mesh;
 
+  private readonly moteCount = 110;
+  private readonly motes: DustMote[] = [];
+  private readonly moteGeo: THREE.SphereGeometry;
+  private readonly moteMat: MeshBasicNodeMaterial;
+  private readonly moteInst: THREE.InstancedMesh;
+  private readonly dummy = new THREE.Object3D();
+
   private readonly worldWidth: number;
   private readonly worldDepth: number;
 
-  // Reusable scratch arrays for tracing one curved ribbon without GC allocations
-  private readonly ptX = new Float32Array(11);
-  private readonly ptZ = new Float32Array(11);
-  private readonly ptSpd = new Float32Array(11);
+  // Scratch buffers for smooth curve tracing (zero per-frame allocations)
+  private readonly ptX = new Float32Array(15);
+  private readonly ptZ = new Float32Array(15);
+  private readonly smX = new Float32Array(15);
+  private readonly smZ = new Float32Array(15);
+  private readonly ptSpd = new Float32Array(15);
 
   constructor(worldWidth: number, worldDepth: number, rng: SeededRng) {
     this.worldWidth = worldWidth;
@@ -73,11 +90,11 @@ export class AirflowLinesSystem {
     this.geo.setAttribute('color', new THREE.BufferAttribute(this.colors, 3));
     this.geo.setIndex(new THREE.BufferAttribute(indices, 1));
 
-    // Additive vertex-colored hairline ribbons: black vertices vanish completely so tips fade silky-smooth!
+    // Whisper-soft smoky translucent airflow wisps (no harsh neon white sticks!)
     this.mat = new MeshBasicNodeMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.52,
+      opacity: 0.24,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
@@ -91,20 +108,44 @@ export class AirflowLinesSystem {
     for (let i = 0; i < this.ribbonCount; i++) {
       this.seeds.push({
         x: rng.range(-worldWidth * 0.45, worldWidth * 0.45),
-        y: rng.range(0.32, 1.38),
+        y: rng.range(0.32, 1.35),
         z: rng.range(-worldDepth * 0.45, worldDepth * 0.45),
-        life: rng.range(0, 1.4),
-        maxLife: rng.range(0.9, 1.7),
+        life: rng.range(0, 1.6),
+        maxLife: rng.range(1.1, 2.0),
         phase: rng.range(0, Math.PI * 2),
+      });
+    }
+
+    // Subtle drifting lit dust motes suspended in the air
+    this.moteGeo = new THREE.SphereGeometry(0.018, 6, 4);
+    this.moteMat = new MeshBasicNodeMaterial({
+      color: 0xffdfad,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.moteInst = new THREE.InstancedMesh(this.moteGeo, this.moteMat, this.moteCount);
+    this.moteInst.frustumCulled = false;
+    this.moteInst.renderOrder = 12;
+    this.group.add(this.moteInst);
+
+    for (let i = 0; i < this.moteCount; i++) {
+      this.motes.push({
+        x: rng.range(-worldWidth * 0.45, worldWidth * 0.45),
+        y: rng.range(0.25, 1.55),
+        z: rng.range(-worldDepth * 0.45, worldDepth * 0.45),
+        life: rng.range(0, 3.0),
+        maxLife: rng.range(2.2, 4.2),
       });
     }
   }
 
-  update(dt: number, fluid: FluidSolver, rng: SeededRng): void {
+  update(dt: number, fluid: FluidSolver, torchX: number, torchZ: number, torchLit: boolean, rng: SeededRng): void {
     const halfW = this.worldWidth * 0.46;
     const halfD = this.worldDepth * 0.46;
     const vertsPerRibbon = (this.segs + 1) * 2;
-    const stepDt = 0.042; // trace ~0.42s of curved streamline path per ribbon
+    const stepDt = 0.036;
 
     for (let r = 0; r < this.ribbonCount; r++) {
       const seed = this.seeds[r];
@@ -117,22 +158,22 @@ export class AirflowLinesSystem {
 
       if (seed.life <= 0 || inSolid) {
         seed.x = rng.range(-halfW, halfW);
-        seed.y = rng.range(0.3, 1.35);
+        seed.y = rng.range(0.32, 1.35);
         seed.z = rng.range(-halfD, halfD);
-        seed.maxLife = rng.range(0.85, 1.65);
+        seed.maxLife = rng.range(1.1, 2.0);
         seed.life = seed.maxLife;
       }
 
       const p0 = fluid.probe(seed.x, seed.z);
-      seed.x += p0.vx * dt * 0.9;
-      seed.z += p0.vz * dt * 0.9;
+      seed.x += p0.vx * dt * 0.72;
+      seed.z += p0.vz * dt * 0.72;
 
       const baseV = r * vertsPerRibbon;
       const vis = fluid.isWorldPointVisible(seed.x, seed.z);
       const lifeFade = Math.sin((seed.life / seed.maxLife) * Math.PI);
 
-      // Hide completely in still air or behind closed doors!
-      if (!vis || p0.speed < 0.85 || lifeFade < 0.02) {
+      // Only show graceful wisps where genuine air flow exists inside open rooms
+      if (!vis || p0.speed < 1.15 || lifeFade < 0.03) {
         for (let v = 0; v < vertsPerRibbon; v++) {
           const o = (baseV + v) * 3;
           this.positions[o] = 0;
@@ -145,7 +186,7 @@ export class AirflowLinesSystem {
         continue;
       }
 
-      // Trace 11 curved points forward along the live Navier-Stokes velocity field (mid-point RK2!)
+      // 1. Trace 15 RK2 streamline samples along velocity field (adding slight organic curl)
       let cx = seed.x;
       let cz = seed.z;
       for (let s = 0; s <= this.segs; s++) {
@@ -154,9 +195,14 @@ export class AirflowLinesSystem {
         const pr = fluid.probe(cx, cz);
         this.ptSpd[s] = pr.speed;
         if (s < this.segs) {
-          // Midpoint RK2 step so curves trace swirling vortices smoothly
-          const mx = cx + pr.vx * stepDt * 0.5;
-          const mz = cz + pr.vz * stepDt * 0.5;
+          // Gentle perpendicular swirl wave makes streamlines curve smoothly like real air eddies
+          const sp = Math.max(0.1, pr.speed);
+          const wave = Math.sin(s * 0.55 + seed.phase) * 0.28;
+          const vx = pr.vx + (-pr.vz / sp) * wave;
+          const vz = pr.vz + (pr.vx / sp) * wave;
+
+          const mx = cx + vx * stepDt * 0.5;
+          const mz = cz + vz * stepDt * 0.5;
           const pm = fluid.probe(mx, mz);
           const nx = cx + pm.vx * stepDt;
           const nz = cz + pm.vz * stepDt;
@@ -176,7 +222,21 @@ export class AirflowLinesSystem {
         }
       }
 
-      // Extrude razor-thin curved ribbon with tapered ends and silky alpha fade
+      // 2. Three passes of Laplacian smoothing -> silky continuous curves with ZERO sharp kinks!
+      for (let pass = 0; pass < 3; pass++) {
+        this.smX[0] = this.ptX[0];
+        this.smZ[0] = this.ptZ[0];
+        this.smX[this.segs] = this.ptX[this.segs];
+        this.smZ[this.segs] = this.ptZ[this.segs];
+        for (let s = 1; s < this.segs; s++) {
+          this.smX[s] = this.ptX[s - 1] * 0.25 + this.ptX[s] * 0.5 + this.ptX[s + 1] * 0.25;
+          this.smZ[s] = this.ptZ[s - 1] * 0.25 + this.ptZ[s] * 0.5 + this.ptZ[s + 1] * 0.25;
+        }
+        this.ptX.set(this.smX);
+        this.ptZ.set(this.smZ);
+      }
+
+      // 3. Extrude whisper-soft curved wisp ribbon
       for (let s = 0; s <= this.segs; s++) {
         const t = s / this.segs;
         const prev = Math.max(0, s - 1);
@@ -186,24 +246,20 @@ export class AirflowLinesSystem {
         const tLen = Math.hypot(tx, tz) + 1e-5;
         tx /= tLen;
         tz /= tLen;
-        // Perpendicular ribbon normal in XZ plane
         const perpX = -tz;
         const perpZ = tx;
 
-        // Hairline width tapering to 0 at both head & tail!
-        const taper = Math.sin(t * Math.PI);
-        const speedNorm = THREE.MathUtils.clamp((this.ptSpd[s] - 0.65) / 5.5, 0, 1);
-        const halfWidth = (0.004 + 0.019 * speedNorm) * taper;
+        const taper = Math.pow(Math.sin(t * Math.PI), 1.4);
+        const speedNorm = THREE.MathUtils.clamp((this.ptSpd[s] - 0.9) / 6.5, 0, 1);
+        const halfWidth = (0.008 + 0.022 * speedNorm) * taper;
 
-        // Slight vertical wave so ribbons drift gracefully in 3D space
-        const py = seed.y + Math.sin(t * Math.PI * 1.5 + seed.phase) * 0.08;
+        const py = seed.y + Math.sin(t * Math.PI * 1.4 + seed.phase) * 0.09;
         const px = this.ptX[s];
         const pz = this.ptZ[s];
 
-        // Crisp cool-white intensity scaled by speed & smooth head/tail fade
-        const bright = taper * lifeFade * (0.28 + speedNorm * 0.72);
-        const cr = bright * 0.74;
-        const cg = bright * 0.92;
+        const bright = taper * lifeFade * (0.18 + speedNorm * 0.65);
+        const cr = bright * 0.68;
+        const cg = bright * 0.86;
         const cb = bright * 1.0;
 
         const vL = (baseV + s * 2) * 3;
@@ -228,10 +284,42 @@ export class AirflowLinesSystem {
 
     (this.geo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     (this.geo.attributes.color as THREE.BufferAttribute).needsUpdate = true;
+
+    // 4. Update drifting lit dust motes (catch warm light near matchstick and drift along airflow!)
+    for (let i = 0; i < this.moteCount; i++) {
+      const m = this.motes[i];
+      m.life -= dt;
+      if (m.life <= 0) {
+        // Respawn around the open facility biased near torchlight
+        m.x = torchLit && rng.next() < 0.6 ? torchX + rng.signed() * 5.2 : rng.range(-halfW, halfW);
+        m.z = torchLit && rng.next() < 0.6 ? torchZ + rng.signed() * 5.2 : rng.range(-halfD, halfD);
+        m.y = rng.range(0.25, 1.55);
+        m.maxLife = rng.range(2.2, 4.0);
+        m.life = m.maxLife;
+      }
+
+      const pr = fluid.probe(m.x, m.z);
+      m.x += pr.vx * dt * 0.65;
+      m.z += pr.vz * dt * 0.65;
+      m.y += Math.sin(m.life * 2.5 + i) * 0.08 * dt;
+
+      const vis = fluid.isWorldPointVisible(m.x, m.z);
+      const distTorch = Math.hypot(m.x - torchX, m.z - torchZ);
+      const litMask = torchLit ? THREE.MathUtils.clamp(1 - distTorch / 5.5, 0, 1) : 0;
+      const sc = vis && litMask > 0.05 ? Math.sin((m.life / m.maxLife) * Math.PI) * litMask * 1.15 : 0;
+
+      this.dummy.position.set(m.x, m.y, m.z);
+      this.dummy.scale.setScalar(sc);
+      this.dummy.updateMatrix();
+      this.moteInst.setMatrixAt(i, this.dummy.matrix);
+    }
+    this.moteInst.instanceMatrix.needsUpdate = true;
   }
 
   dispose(): void {
     this.geo.dispose();
     this.mat.dispose();
+    this.moteGeo.dispose();
+    this.moteMat.dispose();
   }
 }

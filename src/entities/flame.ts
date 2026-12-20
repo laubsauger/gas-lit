@@ -182,13 +182,13 @@ export class FlameEntity {
     const burnFrac = this.burnRemainingSec / Math.max(1, this.maxBurnSec);
     this.stickPivot.scale.z = 0.58 + 0.42 * burnFrac;
 
-    // Wind / wild arm-whip blowout check (shielding protects from wind)
-    const shieldFactor = this.shielded ? 0.25 : 1.0;
-    const effectiveWind = (probe.speed + handSpeed * 0.28) * shieldFactor;
-    if (effectiveWind > 8.8) {
-      this.windStress = Math.min(1.0, this.windStress + (effectiveWind - 8.4) * dt * 0.6);
+    // Wind blowout check — only strong fan/back-blast gusts blow out your match, NOT normal walking!
+    const shieldFactor = this.shielded ? 0.2 : 1.0;
+    const effectiveWind = (probe.speed + Math.max(0, handSpeed - 8.0) * 0.25) * shieldFactor;
+    if (effectiveWind > 13.5) {
+      this.windStress = Math.min(1.0, this.windStress + (effectiveWind - 12.5) * dt * 0.45);
     } else {
-      this.windStress = Math.max(0, this.windStress - dt * 1.5);
+      this.windStress = Math.max(0, this.windStress - dt * 2.2);
     }
 
     if (this.windStress >= 1.0) {

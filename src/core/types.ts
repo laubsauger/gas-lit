@@ -93,11 +93,35 @@ export interface PropaneDef {
   z: number;
 }
 
+export interface BreakerDef {
+  id: string;
+  x: number;
+  z: number;
+  rotY: number;
+  initiallySparking: boolean;
+}
+
 export interface PropDef {
   kind: 'crate' | 'barrel' | 'workbench' | 'shelf' | 'toolbox' | 'cone';
   x: number;
   z: number;
   rotY?: number;
+}
+
+export interface RoomZoneDef {
+  id: string;
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  light?: {
+    x: number;
+    z: number;
+    color: number;
+    intensity: number;
+    distance: number;
+    flicker?: boolean;
+  };
 }
 
 export interface FloorplanDef {
@@ -111,6 +135,7 @@ export interface FloorplanDef {
   spawn: Vec2;
   partySpawns: Vec2[];
   exit: { x: number; z: number; radius: number };
+  rooms: RoomZoneDef[];
   walls: WallRect[];
   doors: DoorDef[];
   fans: FanDef[];
@@ -120,6 +145,7 @@ export interface FloorplanDef {
   boilers: BoilerDef[];
   flourSacks: FlourSackDef[];
   propaneTanks: PropaneDef[];
+  breakers: BreakerDef[];
   props: PropDef[];
 }
 

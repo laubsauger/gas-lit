@@ -10,6 +10,7 @@ import type {
   HudSnapshot,
   RendererDiagnostics,
 } from '../core/types';
+import { ModelLibrary } from '../assets/model-library';
 import { SoundEngine } from '../audio/sound-engine';
 import { PartyCoworker } from '../entities/bot-companion';
 import { WorkerCharacter } from '../entities/character';
@@ -73,6 +74,7 @@ export class TinderGame {
   private readonly cameraRig: CameraRig;
   private gpu!: WebGPUContext;
   private readonly mats: MaterialLibrary;
+  private readonly models = new ModelLibrary();
   private readonly fluid: FluidSolver;
   private readonly hazards = new HazardSystem();
   private readonly world: WorldBuilder;
@@ -130,11 +132,12 @@ export class TinderGame {
 
     this.mats = createMaterialLibrary();
     this.fluid = new FluidSolver({ cols: 96, rows: 64, worldWidth: 24, worldDepth: 16 });
-    this.world = new WorldBuilder(this.mats);
+    this.world = new WorldBuilder(this.mats, this.models);
     this.gasVis = new GasVisualizer(this.fluid);
     this.airflowLines = new AirflowLinesSystem(24, 16, this.rng);
     this.gore = new GoreVfxSystem(24, 16, this.mats);
 
+    this.scene.add(this.mats.puddleReflectorTarget);
     this.scene.add(this.world.root);
     this.scene.add(this.gasVis.group);
     this.scene.add(this.airflowLines.group);
@@ -188,6 +191,13 @@ export class TinderGame {
       const msg = err instanceof Error ? err.message : String(err);
       this.hud.showFatalWebGPUError(msg);
       throw err;
+    }
+
+    // Load all Blender 5.1.2 sculpted .glb assets with weathered rusted_steel PBR maps!
+    await this.models.loadAll(this.mats.rustedSteelTexture);
+    this.player.attachBlenderModel(this.models);
+    for (const bot of this.bots) {
+      bot.character.attachBlenderModel(this.models);
     }
 
     this.loadLevel(0, true);
@@ -331,7 +341,7 @@ export class TinderGame {
       this.hazards.step(dt * 0.5, this.fluid, this.currentPlan.walls, 0.85, this.rng);
       this.fluid.step(dt * 0.5);
       this.fluid.computeVisibility(this.player.x, this.player.z);
-      this.airflowLines.update(dt, this.fluid, this.rng);
+      this.airflowLines.update(dt, this.fluid, this.player.x, this.player.z, this.player.flame.lit, this.rng);
       this.world.sync(this.hazards, elapsed, null, this.fluid);
       this.sound.updateContinuous(dt, 0, false, this.rng);
       return;
@@ -445,13 +455,20 @@ export class TinderGame {
         }
       }
 
+      // Rotate WASD into 45-degree isometric camera screen-space so W=up-screen, D=right-screen!
+      const isoYaw = Math.atan2(-7.6, 10.6); // matches CameraRig baseOffset (-7.6, 13.4, 10.6)
+      const cIso = Math.cos(isoYaw);
+      const sIso = Math.sin(isoYaw);
+      const isoMoveX = snap.moveX * cIso + snap.moveZ * sIso;
+      const isoMoveZ = -snap.moveX * sIso + snap.moveZ * cIso;
+
       // Update player character & bidirectional flame
       if (this.player.alive || this.player.ghostMode) {
         const { flameResult, speed } = this.player.update(
           dt,
           elapsed,
-          snap.moveX,
-          snap.moveZ,
+          isoMoveX,
+          isoMoveZ,
           snap.worldAimX,
           snap.worldAimZ,
           snap.rightDown,
@@ -470,11 +487,15 @@ export class TinderGame {
         this.lastInteractionHint = nearest?.hint ?? '';
         this.nearestInteractPos = nearest ? { x: nearest.x, z: nearest.z } : null;
 
-        // Prevent infinite dark-walk cheese: lingering unlit inside heavy >75% LEL gas chokes you!
+        // Diegetic Asphyxiation Feedback: heavy camera sway + coughing audio + closing dark vignette!
         if (this.player.alive && !this.player.flame.lit && noseProbe.lelRatio > 0.78) {
+          const prevCoughBeat = Math.floor(this.chokeTimer * 1.4);
           this.chokeTimer += dt;
-          if (this.chokeTimer > 1.2 && Math.floor(this.chokeTimer * 2) !== Math.floor((this.chokeTimer - dt) * 2)) {
-            this.showBanner('CHOKING ON GASOLINE FUMES — VENT THE ROOM!', 1.0);
+          const nextCoughBeat = Math.floor(this.chokeTimer * 1.4);
+          if (this.chokeTimer > 0.7 && nextCoughBeat !== prevCoughBeat) {
+            this.sound.playCough(this.rng);
+            this.cameraRig.addTrauma(0.14);
+            this.showBanner('CHOKING ON GASOLINE FUMES — GET OUT OR VENT!', 1.0);
           }
           if (this.chokeTimer >= 3.6) {
             this.player.killHide();
@@ -487,6 +508,21 @@ export class TinderGame {
           }
         } else {
           this.chokeTimer = Math.max(0, this.chokeTimer - dt * 1.5);
+        }
+
+        // New Way to Die: Live High-Voltage Breaker Electrocution!
+        if (this.player.alive && this.hazards.checkElectrocution(this.player.x, this.player.z)) {
+          this.sound.playElectricZap(this.rng);
+          this.triggerComicFlash();
+          this.cameraRig.addTrauma(0.65);
+          this.gore.spawnComedicGibs(this.player.x, this.player.z, 0, 1, false, this.fluid, this.rng);
+          this.player.killHide();
+          this.deathsTotal++;
+          this.deathHeadline = 'HIGH-VOLTAGE FRY';
+          this.deathDetail = 'You hugged an exposed sparking electrical panel.';
+          this.awardTitle = 'HUMAN CIRCUIT BREAKER';
+          this.awardLine = 'OSHA recommends at least 3 feet of clearance and rubber boots.';
+          this.phase = 'dead';
         }
 
         if (flameResult.blewOut) {
@@ -556,6 +592,9 @@ export class TinderGame {
       if (hazardEvents.propaneIgnited) {
         this.showBanner('PROPANE CANISTER ROCKETING!!', 1.8);
       }
+      if (hazardEvents.breakerSparked) {
+        this.sound.playElectricZap(this.rng);
+      }
     }
 
     this.fluid.step(dt);
@@ -567,9 +606,15 @@ export class TinderGame {
       if (blast) this.handleBlastEvent(blast);
     }
 
-    this.airflowLines.update(dt, this.fluid, this.rng);
+    this.airflowLines.update(dt, this.fluid, this.player.x, this.player.z, this.player.flame.lit, this.rng);
     this.gore.update(dt, this.fluid, this.currentPlan.walls, this.hazards.doorColliders, this.rng);
-    this.world.sync(this.hazards, elapsed, this.phase === 'playing' ? this.nearestInteractPos : null, this.fluid);
+    this.world.sync(
+      this.hazards,
+      elapsed,
+      this.phase === 'playing' ? this.nearestInteractPos : null,
+      this.fluid,
+      { x: this.player.x, z: this.player.z },
+    );
 
     // Continuous fluid-driven audio (gas hiss + Geiger LEL clicks)
     this.sound.updateContinuous(dt, this.smoothLelPercent / 100, this.phase === 'playing', this.rng);
@@ -735,6 +780,7 @@ export class TinderGame {
     const scanStrength = this.gasVis.update(realDt);
     this.gpu.impactFlashUniform.value = this.impactFlashVal;
     const chokeFactor = THREE.MathUtils.clamp(this.chokeTimer / 3.2, 0, 1);
+    this.cameraRig.setSway(chokeFactor);
     this.gpu.dangerVignetteUniform.value = Math.max(
       THREE.MathUtils.clamp((this.smoothLelPercent - 48) / 52, 0, 1),
       chokeFactor,

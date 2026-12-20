@@ -6,18 +6,19 @@ function pseudoNoise(t: number, seed: number): number {
 }
 
 /**
- * Tilted 3/4 diorama follow camera with trauma^2 screenshake, FOV blast punch,
- * and instant slow-mo ignition killcam focus.
+ * 45-degree tilted isometric diorama camera (matching our Concept A & B framing)
+ * with trauma^2 screenshake, FOV blast punch, subtle asphyxiation sway, and slow-mo killcam!
  */
 export class CameraRig {
   readonly camera: THREE.PerspectiveCamera;
-  private readonly baseOffset = new THREE.Vector3(0, 14.8, 10.6);
+  private readonly baseOffset = new THREE.Vector3(-7.6, 13.4, 10.6);
   private readonly currentTarget = new THREE.Vector3(0, 0, 0);
   private readonly desiredTarget = new THREE.Vector3(0, 0, 0);
-  private readonly baseFov = 42;
+  private readonly baseFov = 38;
 
   private trauma = 0;
   private fovPunch = 0;
+  private swayIntensity = 0;
   private noiseTime = 0;
   private killcamActive = false;
   private killcamFocus = new THREE.Vector3();
@@ -46,6 +47,10 @@ export class CameraRig {
 
   punchFov(degrees: number): void {
     this.fovPunch = Math.min(11, this.fovPunch + degrees);
+  }
+
+  setSway(amount: number): void {
+    this.swayIntensity = THREE.MathUtils.clamp(amount, 0, 1);
   }
 
   enterKillcam(x: number, z: number): void {
@@ -95,9 +100,10 @@ export class CameraRig {
       this.currentTarget.z + this.baseOffset.z * zoomScale + oz,
     );
     this.camera.lookAt(this.currentTarget.x, 0.35, this.currentTarget.z);
-    this.camera.rotation.z += 0.08 * shake * pseudoNoise(freq, 6.2);
+    const swayRoll = Math.sin(this.noiseTime * 3.8) * 0.045 * this.swayIntensity;
+    this.camera.rotation.z += 0.08 * shake * pseudoNoise(freq, 6.2) + swayRoll;
 
-    const targetFov = this.baseFov + this.fovPunch + (this.killcamActive ? -4 : 0);
+    const targetFov = this.baseFov + this.fovPunch + (this.killcamActive ? -4 : 0) - this.swayIntensity * 3.5;
     if (Math.abs(this.camera.fov - targetFov) > 0.01) {
       this.camera.fov = targetFov;
       this.camera.updateProjectionMatrix();

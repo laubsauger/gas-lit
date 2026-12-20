@@ -58,8 +58,6 @@ export class GasVisualizer {
   private readonly layers: THREE.Mesh[] = [];
   private readonly materials: MeshBasicNodeMaterial[] = [];
   private readonly planeGeo: THREE.PlaneGeometry;
-  private readonly shroudMesh: THREE.Mesh;
-  private readonly shroudMat: MeshBasicNodeMaterial;
 
   private readonly scanCenterU = uniform(new THREE.Vector2(0.5, 0.5));
   private readonly scanRadiusU = uniform(0);
@@ -100,24 +98,6 @@ export class GasVisualizer {
       this.layers.push(mesh);
       this.group.add(mesh);
     }
-
-    // Closed-Room Fog-of-War Shroud right above wall tops: 100% OPAQUE pitch black over unopened rooms!
-    this.shroudMat = new MeshBasicNodeMaterial({
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const sUv = uv();
-    const visSample = texture(fluid.visTexture, sUv).r;
-    const shroudAlpha = float(1.0).sub(smoothstep(0.06, 0.72, visSample));
-    this.shroudMat.colorNode = vec3(0.012, 0.015, 0.024);
-    this.shroudMat.opacityNode = shroudAlpha;
-
-    this.shroudMesh = new THREE.Mesh(this.planeGeo, this.shroudMat);
-    this.shroudMesh.rotation.x = -Math.PI * 0.5;
-    this.shroudMesh.position.y = 2.52;
-    this.shroudMesh.renderOrder = 22;
-    this.group.add(this.shroudMesh);
 
     // 3 pooled dynamic blast lights
     for (let i = 0; i < 3; i++) {
@@ -399,7 +379,6 @@ export class GasVisualizer {
     this.planeGeo.dispose();
     this.ringGeo.dispose();
     this.puffGeo.dispose();
-    this.shroudMat.dispose();
     for (const m of this.materials) m.dispose();
     for (const r of this.shockwaves) r.mat.dispose();
     for (const f of this.fireballs) f.mat.dispose();
