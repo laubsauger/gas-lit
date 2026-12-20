@@ -461,19 +461,20 @@ export class GoreVfxSystem {
   }
 
   spawnExplosionVfx(wx: number, wz: number, intensity: number, rng: SeededRng): void {
-    this.stampScorchCrater(wx, wz, Math.min(2.2, 1.0 + intensity * 0.08), rng);
+    this.stampScorchCrater(wx, wz, Math.min(2.6, 1.3 + intensity * 0.09), rng);
 
-    const sparkCount = Math.min(48, Math.floor(22 + intensity * 1.8));
+    // Concept-B dramatic radial spark streaks shooting outward across the blast room!
+    const sparkCount = Math.min(72, Math.floor(38 + intensity * 2.2));
     for (let i = 0; i < sparkCount; i++) {
       const a = rng.range(0, Math.PI * 2);
-      const spd = rng.range(6, 19);
+      const spd = rng.range(6.5, 19.5);
       this.pushChunk({
         kind: 'spark',
         x: wx + rng.signed() * 0.25,
-        y: rng.range(0.3, 1.0),
+        y: rng.range(0.3, 1.05),
         z: wz + rng.signed() * 0.25,
         vx: Math.cos(a) * spd,
-        vy: rng.range(2.8, 9.5),
+        vy: rng.range(3.2, 11.2),
         vz: Math.sin(a) * spd,
         rx: 0,
         ry: 0,
@@ -481,9 +482,9 @@ export class GoreVfxSystem {
         vrx: 0,
         vry: 0,
         vrz: 0,
-        scale: rng.range(0.65, 1.45),
-        life: rng.range(0.28, 0.72),
-        maxLife: 0.72,
+        scale: rng.range(0.85, 1.85),
+        life: rng.range(0.36, 0.88),
+        maxLife: 0.88,
         settled: false,
       });
     }

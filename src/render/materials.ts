@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MeshPhysicalNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
-import { color, cos, float, mix, parallaxUV, reflector, sin, smoothstep, texture, time, uv, vec2, vec3 } from 'three/tsl';
+import { color, cos, float, mix, parallaxUV, sin, smoothstep, texture, time, uv, vec2, vec3 } from 'three/tsl';
 
 export interface MaterialLibrary {
   floor: MeshStandardNodeMaterial;
@@ -20,7 +20,6 @@ export interface MaterialLibrary {
   barrelBlue: MeshStandardNodeMaterial;
   coneOrange: MeshStandardNodeMaterial;
   puddleGas: MeshPhysicalNodeMaterial;
-  puddleReflectorTarget: THREE.Object3D;
   rustedSteelTexture: THREE.Texture;
   exitGlow: MeshStandardNodeMaterial;
   goreGloss: MeshPhysicalNodeMaterial;
@@ -337,18 +336,15 @@ export function createMaterialLibrary(): MaterialLibrary {
   );
   textures.push(burlapTex);
 
-  // REAL-TIME WEBGPU PLANAR MIRROR REFLECTION (0.25 res scale = 2x fewer reflection pixels, silky wet look!)
-  const puddleReflection = reflector({ resolutionScale: 0.25, bounces: false });
-  puddleReflection.target.rotateX(-Math.PI * 0.5);
-  puddleReflection.target.position.y = 0.015;
-
+  // Zero-extra-pass ultra-glossy clearcoat gasoline spill (catches real PointLight fire, cyan arcs & IBL glints!)
   const puddleGas = new MeshPhysicalNodeMaterial({
-    roughness: 0.04,
-    metalness: 0.25,
+    roughness: 0.035,
+    metalness: 0.42,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.03,
+    clearcoatRoughness: 0.025,
+    envMapIntensity: 2.8,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.9,
     depthWrite: false,
   });
   const pUv = uv();
@@ -356,11 +352,9 @@ export function createMaterialLibrary(): MaterialLibrary {
   const oilR = sin(ripple.mul(2.4).add(time.mul(0.25))).mul(0.5).add(0.5);
   const oilG = sin(ripple.mul(2.4).add(time.mul(0.25)).add(1.8)).mul(0.5).add(0.5);
   const oilB = sin(ripple.mul(2.4).add(time.mul(0.25)).add(3.6)).mul(0.5).add(0.5);
-  const darkBase = color(0x05070a);
-  const subtleOil = vec3(oilR.mul(0.11), oilG.mul(0.13), oilB.mul(0.18));
-  const oilBase = mix(darkBase, subtleOil, float(0.08));
-  puddleGas.colorNode = mix(oilBase, puddleReflection.rgb, float(0.68));
-  puddleGas.emissiveNode = puddleReflection.rgb.mul(0.16);
+  const darkBase = color(0x04060a);
+  const subtleOil = vec3(oilR.mul(0.14), oilG.mul(0.16), oilB.mul(0.22));
+  puddleGas.colorNode = mix(darkBase, subtleOil, float(0.14));
 
   // 1-step TSL Parallax Occlusion Mapping (POM) + Concept-A glistening damp concrete patches (fast & crisp!)
   const floorMat = new MeshStandardNodeMaterial({
@@ -522,7 +516,6 @@ export function createMaterialLibrary(): MaterialLibrary {
 
   return {
     ...materials,
-    puddleReflectorTarget: puddleReflection.target,
     rustedSteelTexture: rustedSteelTex,
     dispose(): void {
       for (const t of textures) t.dispose();

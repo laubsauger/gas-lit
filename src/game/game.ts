@@ -158,7 +158,6 @@ export class TinderGame {
     this.airflowLines = new AirflowLinesSystem(24, 16, this.rng);
     this.gore = new GoreVfxSystem(24, 16, this.mats);
 
-    this.scene.add(this.mats.puddleReflectorTarget);
     this.scene.add(this.world.root);
     this.scene.add(this.gasVis.group);
     this.scene.add(this.airflowLines.group);

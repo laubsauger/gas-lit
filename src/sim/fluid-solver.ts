@@ -68,6 +68,9 @@ export class FluidSolver {
   readonly visData: Uint8Array;
   readonly visTexture: THREE.DataTexture;
   private readonly bfsQueue: Int32Array;
+  private lastVisStart = -1;
+  private lastSolidChecksum = -1;
+  private visSettled = false;
 
   readonly pendingBlasts: BlastEvent[] = [];
   private blastCooldown = 0;
@@ -200,6 +203,9 @@ export class FluidSolver {
     this.blastCooldown = 0;
     this.activeFuelTotal = 0;
     this.activeFireCells = 0;
+    this.lastVisStart = -1;
+    this.lastSolidChecksum = -1;
+    this.visSettled = false;
     this.syncTextures();
   }
 
@@ -863,55 +869,72 @@ export class FluidSolver {
    * Sealed rooms behind closed doors stay 0 — blocking both sight AND magical sniffing!
    */
   computeVisibility(wx: number, wz: number): void {
-    this.visMask.fill(0);
     const sx = THREE.MathUtils.clamp(Math.floor(this.worldToGridX(wx)), 1, this.cols - 2);
     const sz = THREE.MathUtils.clamp(Math.floor(this.worldToGridZ(wz)), 1, this.rows - 2);
     const startIdx = sz * this.cols + sx;
 
-    let head = 0;
-    let tail = 0;
-    this.visMask[startIdx] = 255;
-    this.bfsQueue[tail++] = startIdx;
+    // Fast checksum over dynamic solid cells so BFS & texture upload SKIP completely when static!
+    let checksum = 0;
+    const n = this.count;
+    for (let i = 0; i < n; i += 3) {
+      if (this.solid[i]) checksum = (checksum * 31 + i) | 0;
+    }
 
-    const cols = this.cols;
-    const rows = this.rows;
-    while (head < tail) {
-      const idx = this.bfsQueue[head++];
-      const x = idx % cols;
-      const z = (idx - x) / cols;
+    const topologyChanged = startIdx !== this.lastVisStart || checksum !== this.lastSolidChecksum;
+    if (!topologyChanged && this.visSettled) {
+      return;
+    }
 
-      if (x > 1) {
-        const n = idx - 1;
-        if (!this.visMask[n] && !this.solid[n]) {
-          this.visMask[n] = 255;
-          this.bfsQueue[tail++] = n;
+    if (topologyChanged) {
+      this.lastVisStart = startIdx;
+      this.lastSolidChecksum = checksum;
+      this.visMask.fill(0);
+      let head = 0;
+      let tail = 0;
+      this.visMask[startIdx] = 255;
+      this.bfsQueue[tail++] = startIdx;
+
+      const cols = this.cols;
+      const rows = this.rows;
+      while (head < tail) {
+        const idx = this.bfsQueue[head++];
+        const x = idx % cols;
+        const z = (idx - x) / cols;
+
+        if (x > 1) {
+          const nb = idx - 1;
+          if (!this.visMask[nb] && !this.solid[nb]) {
+            this.visMask[nb] = 255;
+            this.bfsQueue[tail++] = nb;
+          }
         }
-      }
-      if (x < cols - 2) {
-        const n = idx + 1;
-        if (!this.visMask[n] && !this.solid[n]) {
-          this.visMask[n] = 255;
-          this.bfsQueue[tail++] = n;
+        if (x < cols - 2) {
+          const nb = idx + 1;
+          if (!this.visMask[nb] && !this.solid[nb]) {
+            this.visMask[nb] = 255;
+            this.bfsQueue[tail++] = nb;
+          }
         }
-      }
-      if (z > 1) {
-        const n = idx - cols;
-        if (!this.visMask[n] && !this.solid[n]) {
-          this.visMask[n] = 255;
-          this.bfsQueue[tail++] = n;
+        if (z > 1) {
+          const nb = idx - cols;
+          if (!this.visMask[nb] && !this.solid[nb]) {
+            this.visMask[nb] = 255;
+            this.bfsQueue[tail++] = nb;
+          }
         }
-      }
-      if (z < rows - 2) {
-        const n = idx + cols;
-        if (!this.visMask[n] && !this.solid[n]) {
-          this.visMask[n] = 255;
-          this.bfsQueue[tail++] = n;
+        if (z < rows - 2) {
+          const nb = idx + cols;
+          if (!this.visMask[nb] && !this.solid[nb]) {
+            this.visMask[nb] = 255;
+            this.bfsQueue[tail++] = nb;
+          }
         }
       }
     }
 
-    // Dilate visibility by 1 cell into bordering wall faces so the room's own walls are cleanly visible
-    const n = this.count;
+    const cols = this.cols;
+    const rows = this.rows;
+    let maxDelta = 0;
     for (let i = 0; i < n; i++) {
       let v = this.visMask[i];
       if (!v && this.solid[i]) {
@@ -926,16 +949,17 @@ export class FluidSolver {
           v = 255;
         }
       }
-      // Smooth temporal fade so opening a door smoothly unveils the new room!
       const o = i * 4;
       const prev = this.visData[o];
-      const next = prev + (v - prev) * 0.24;
-      const b = Math.round(next);
+      const delta = v - prev;
+      if (Math.abs(delta) > maxDelta) maxDelta = Math.abs(delta);
+      const b = Math.abs(delta) <= 2 ? v : Math.round(prev + delta * 0.28);
       this.visData[o] = b;
       this.visData[o + 1] = b;
       this.visData[o + 2] = b;
       this.visData[o + 3] = 255;
     }
+    this.visSettled = maxDelta <= 2;
     this.visTexture.needsUpdate = true;
   }
 

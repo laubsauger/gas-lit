@@ -228,11 +228,12 @@ export class FlameEntity {
     this.light.position.set(0, 0.42, 0.36);
     this.light.castShadow = castShadow;
     if (castShadow) {
-      this.light.shadow.mapSize.set(512, 512);
-      this.light.shadow.radius = 4.2;
-      this.light.shadow.bias = -0.0008;
-      this.light.shadow.normalBias = 0.018;
-      this.light.shadow.camera.near = 0.12;
+      // Soft 256x256 cubemap over tight 7.2m firelight pool = 4x fewer shadow pixels & lush soft firelight edges!
+      this.light.shadow.mapSize.set(256, 256);
+      this.light.shadow.radius = 3.6;
+      this.light.shadow.bias = -0.0012;
+      this.light.shadow.normalBias = 0.022;
+      this.light.shadow.camera.near = 0.14;
       this.light.shadow.camera.far = 7.4;
     }
     this.stickPivot.add(this.light);
